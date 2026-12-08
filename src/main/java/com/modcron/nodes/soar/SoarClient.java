@@ -134,19 +134,19 @@ final class SoarClient {
         r = once(method, path, query, body, contentType, bearer, maxBytes, limit);
       } catch (Unsent e) {
         // Nothing was sent, so trying again cannot repeat anything.
-        if (attempt < maxTries && retryInTime(deadline, waitMillis(null, attempt))) {
+        boolean more = attempt < maxTries;
+        if (more && retryInTime(deadline, waitMillis(null, attempt))) {
           continue;
         }
-        throw new NodeError(e.getMessage() + givenUp(deadline));
+        throw new NodeError(e.getMessage() + givenUp(more));
       } catch (Lost e) {
         // The call may have been acted on: only one that is safe to repeat is sent again.
-        if (idempotent(method)
-            && attempt < maxTries
-            && retryInTime(deadline, waitMillis(null, attempt))) {
+        boolean more = idempotent(method) && attempt < maxTries;
+        if (more && retryInTime(deadline, waitMillis(null, attempt))) {
           mayHaveHappened = true;
           continue;
         }
-        throw new NodeError(e.getMessage() + unknown(method) + givenUp(deadline));
+        throw new NodeError(e.getMessage() + unknown(method) + givenUp(more));
       }
       int status = r.status();
       if (status >= 200 && status < 300) {
@@ -186,9 +186,14 @@ final class SoarClient {
     return true;
   }
 
-  /** Said when the deadline, not the number of tries, ended the call. */
-  private String givenUp(long deadline) {
-    return System.nanoTime() + 1_000_000_000L >= deadline
+  /**
+   * Said when the deadline, not the number of tries, ended the call: {@code byDeadline} is true when
+   * another try was allowed and {@link #retryInTime} refused it for want of time. Decided by that
+   * refusal, not by reading the clock again, so the words do not depend on how promptly a timeout
+   * fired.
+   */
+  private String givenUp(boolean byDeadline) {
+    return byDeadline
         ? " (given up after " + totalLimit().toSeconds() + " s, the limit for all tries)"
         : "";
   }

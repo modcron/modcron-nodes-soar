@@ -268,12 +268,11 @@ class SoarClientTest extends SoarTestBase {
               java.time.Duration.ofSeconds(1),
               5,
               ms -> {});
-      long start = System.nanoTime();
+      // No real elapsed time is asserted (a loaded machine stretches it): the deadline shows in
+      // the words, which the refused retry decides, and in the tries made (five without it).
       assertThatThrownBy(() -> client.raw("GET", "/x", java.util.Map.of(), null, null, null))
           .isInstanceOf(com.modcron.node.NodeError.class)
           .hasMessageContaining("given up after 2 s");
-      long seconds = (System.nanoTime() - start) / 1_000_000_000L;
-      assertThat(seconds).isLessThan(4); // was about 5 tries of 1 s
       assertThat(accepted.get()).isLessThanOrEqualTo(2);
       for (var s : held) {
         s.close();
