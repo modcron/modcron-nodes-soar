@@ -81,6 +81,8 @@ class CapabilitiesTest {
         .startsWith("SOAR answered 404: ");
     assertThat(Integration.words(409, Recorded.body("action-compact-bot-not-online").toString()))
         .startsWith("SOAR answered 409: ");
-    assertThat(Integration.words(502, "<html>bad gateway</html>")).isNull();
+    assertThat(Integration.words(502, "<html>bad gateway</html>"))
+        .isEqualTo(Integration.webPage(502, "about 24 bytes"));
+    assertThat(Integration.words(502, "Bad Gateway")).isNull();
   }
 }

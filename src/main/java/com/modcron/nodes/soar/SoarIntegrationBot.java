@@ -334,7 +334,7 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
       int before = replies.size();
       JsonNode a;
       try (KitAnswer answer = http.send(get)) {
-        a = answer.json();
+        a = Integration.json(answer);
       }
       take(a.path("messages"), seq, replies);
       if (a.path("messages").size() >= READ_PAGE) {
@@ -380,7 +380,7 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
                   .query("sender", sender)
                   .query("after", Long.toString(after))
                   .query("limit", Integer.toString(READ_PAGE)))) {
-        a = answer.json();
+        a = Integration.json(answer);
       }
       long last = after;
       for (JsonNode m : a.path("messages")) {
