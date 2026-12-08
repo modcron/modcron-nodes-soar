@@ -19,7 +19,10 @@
   <properties>
     <maven.compiler.release>26</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- The Modcron build whose engine and test harness the tests run on. -->
     <modcron.version>0.3.0-SNAPSHOT</modcron.version>
+    <!-- The Node API this plugin compiles against: its own version, set in its own repository. -->
+    <modcron.node-api.version>0.6.0</modcron.node-api.version>
     <jackson.version>3.3.0</jackson.version>
     <!-- The plugin kit (house rules for HTTP calls), shaded into this jar under this plugin's own
          package; used by the integration nodes. -->
@@ -32,7 +35,7 @@
     <dependency>
       <groupId>com.modcron</groupId>
       <artifactId>modcron-node-api</artifactId>
-      <version>${modcron.version}</version>
+      <version>${modcron.node-api.version}</version>
       <scope>provided</scope>
     </dependency>
     <dependency>
