@@ -8,7 +8,7 @@ import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
 /**
- * SOAR's recorded answers of its integration API, copied unchanged into {@code
+ * SOAR's recorded answers of its integration API, recorded from a real SOAR 1.1.0 test server, with the names changed to made-up ones, kept in {@code
  * src/test/resources/soar-integrations/}:
  *
  * <ul>
