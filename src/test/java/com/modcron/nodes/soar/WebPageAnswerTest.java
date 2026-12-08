@@ -19,23 +19,13 @@ class WebPageAnswerTest {
           + " Gateway</h1></center>\r\n<hr><center>nginx MARKER-IN-THE-PAGE</center>\r\n</body>\r\n"
           + "</html>\r\n";
 
-  /** The words for this page, about its size or exact. */
-  static final String PAGE_WORDS =
-      "SOAR's address answered with a web page, not SOAR \\(HTTP 502, (about )?[0-9,]+ bytes\\):"
-          + " check the address";
-
   static Reply page(int status, String body) {
     return new Reply(
         status, body.getBytes(StandardCharsets.UTF_8), Map.of("Content-Type", "text/html"));
   }
 
-  static String words(int status, long bytes, boolean about) {
-    return "SOAR's address answered with a web page, not SOAR (HTTP "
-        + status
-        + ", "
-        + (about ? "about " : "")
-        + String.format(java.util.Locale.ROOT, "%,d bytes", bytes)
-        + "): check the address";
+  static String words(int status, long bytes) {
+    return Integration.webPage(status, String.format(java.util.Locale.ROOT, "%,d bytes", bytes));
   }
 
   @Test
@@ -50,9 +40,11 @@ class WebPageAnswerTest {
               .service("soar", new SoarIntegrationService(soar.base(), Recorded.KEY))
               .start()) {
         String alarm = h.awaitAlarm().text();
-        // The size is about N from this plugin's words; exact from a kit version that words error
-        // pages itself (then the kit's words are used: the same, once).
-        assertThat(alarm).matches(PAGE_WORDS).doesNotContain("MARKER").doesNotContain("<");
+        // The kit's words for an error page: its exact size, none of the page.
+        assertThat(alarm)
+            .isEqualTo(words(502, PAGE.getBytes(StandardCharsets.UTF_8).length))
+            .doesNotContain("MARKER")
+            .doesNotContain("<");
         h.send("{}");
         String what = h.nextError().error().what();
         assertThat(what)
@@ -79,24 +71,21 @@ class WebPageAnswerTest {
               .service("soar", new SoarIntegrationService(soar.base(), Recorded.KEY))
               .start()) {
         assertThat(h.awaitAlarm().text())
-            .isEqualTo(words(200, body.getBytes(StandardCharsets.UTF_8).length, false));
+            .isEqualTo(words(200, body.getBytes(StandardCharsets.UTF_8).length));
         assertThat(String.join("\n", h.log())).doesNotContain("MARKER");
       }
     }
   }
 
   @Test
-  void theWordsOfAPage() {
-    String big = "<html>" + "x".repeat(5000) + "</html>";
-    assertThat(Integration.words(504, "<html><body>gone</body></html>"))
-        .isEqualTo(words(504, 30, true));
-    assertThat(Integration.pageSize(big.substring(0, 2000) + "…")).isEqualTo("more than 2,000 bytes");
-    assertThat(Integration.words(502, "  <!DOCTYPE html>")).startsWith("SOAR's address answered");
+  void theRuleOfAPage() {
     // As the kit tells them: XML's own start, and a type saying JSON or XML, are not web pages.
-    assertThat(Integration.words(502, "<?xml version=\"1.0\"?><error/>")).isNull();
+    assertThat(Integration.isPage(null, "  <!DOCTYPE html>")).isTrue();
+    assertThat(Integration.isPage(null, "<?xml version=\"1.0\"?><error/>")).isFalse();
     assertThat(Integration.isPage("application/json", "<b>")).isFalse();
     assertThat(Integration.isPage("text/html; charset=utf-8", "{}")).isTrue();
-    // SOAR's own JSON errors keep SOAR's words.
+    // An error page is the kit's to say; SOAR's own JSON errors keep SOAR's words.
+    assertThat(Integration.words(502, "<html><body>gone</body></html>")).isNull();
     assertThat(Integration.words(404, "{\"ok\":false,\"error\":\"no such bot\"}"))
         .isEqualTo("SOAR answered 404: no such bot");
   }

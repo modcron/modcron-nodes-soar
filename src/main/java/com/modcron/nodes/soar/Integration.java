@@ -167,19 +167,14 @@ final class Integration {
   }
 
   /**
-   * SOAR's refusals in words, told apart by status (never by SOAR's text), and a web page in place
-   * of SOAR's JSON (a proxy's error page, a wrong address) said without its text: 401 as the
-   * settings page says it, a 403 with a {@code capability} key naming the capability switched off,
+   * SOAR's refusals in words, told apart by status (never by SOAR's text): 401 as the settings page
+   * says it, a 403 with a {@code capability} key naming the capability switched off,
    * any other error with SOAR's own words ({@code {ok: false, error}}); null leaves the kit's. A
    * 403 without the key is put in the node's words by {@link #notAllowed}.
    */
   static String words(int status, String answer) {
     if (status == 401) {
       return KEY_REFUSED;
-    }
-    if (isPage(answer)) {
-      // A proxy's or another server's error page: never its text, which can be long and odd.
-      return webPage(status, pageSize(answer));
     }
     JsonNode j = null;
     try {
@@ -199,9 +194,8 @@ final class Integration {
   /**
    * Whether an answer is a web page rather than SOAR's JSON, by the plugin kit's rule: its type
    * says HTML or XHTML; a type saying XML or JSON is not; otherwise a body starting with a tag other
-   * than XML's own {@code <?xml}. (From the kit version that says error pages itself, its words
-   * come first for an error status, worded the same; this covers a 2xx page, which the kit passes
-   * on.)
+   * than XML's own {@code <?xml}. The kit says an error status's page itself, in the same words;
+   * this covers a 2xx page, which the kit passes on as an answer.
    */
   static boolean isPage(String contentType, String body) {
     String type = contentType == null ? "" : contentType.toLowerCase(java.util.Locale.ROOT);
@@ -213,11 +207,6 @@ final class Integration {
     }
     String t = body == null ? "" : body.stripLeading();
     return t.startsWith("<") && !t.startsWith("<?xml");
-  }
-
-  /** As above, for the start the kit keeps of an error answer (no type given). */
-  static boolean isPage(String body) {
-    return isPage(null, body);
   }
 
   /** As above, for a whole answer. */
@@ -242,17 +231,6 @@ final class Integration {
   /** A byte count in words, such as "3,412 bytes". */
   static String bytes(long n) {
     return String.format(java.util.Locale.ROOT, "%,d bytes", n);
-  }
-
-  /**
-   * The size of an error page from the start the kit keeps of it (its first 2,000 characters, white
-   * space run together, … when cut): about its length, or more than that when cut.
-   */
-  static String pageSize(String kept) {
-    if (kept.endsWith("…")) {
-      return "more than " + bytes(kept.length() - 1);
-    }
-    return "about " + bytes(kept.getBytes(StandardCharsets.UTF_8).length);
   }
 
   /** SOAR's JSON from a 2xx answer; a web page (a proxy's, a wrong address's) in words. */
