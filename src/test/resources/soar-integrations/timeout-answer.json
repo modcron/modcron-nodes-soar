@@ -1,0 +1,18 @@
+{
+  "ok" : true,
+  "messageId" : "m13",
+  "seq" : 13,
+  "botState" : "running",
+  "botBusy" : true,
+  "turnEnded" : false,
+  "timedOut" : true,
+  "replies" : [ {
+    "seq" : 14,
+    "messageId" : "m14",
+    "direction" : "from-bot",
+    "from" : "demo-support",
+    "text" : "working on it",
+    "sentAt" : "2026-12-08T00:01:15.986Z",
+    "attachments" : [ ]
+  } ]
+}

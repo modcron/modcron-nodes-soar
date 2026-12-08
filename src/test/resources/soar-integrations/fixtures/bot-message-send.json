@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/demo-bot/messages",
+    "query": {},
+    "body": {
+      "text": "Hello demo-bot, status of the build?",
+      "sender": "demo-user"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "messageId": "m63",
+      "seq": 63,
+      "botState": "running"
+    }
+  }
+}

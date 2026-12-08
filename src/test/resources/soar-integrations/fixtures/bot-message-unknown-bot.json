@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/nobody/messages",
+    "query": {},
+    "body": {
+      "text": "hi",
+      "sender": "demo-user"
+    }
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "ok": false,
+      "error": "no such bot: nobody"
+    }
+  }
+}

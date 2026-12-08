@@ -1,0 +1,27 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/demo-keeper/messages",
+    "query": {
+      "wait": 3
+    },
+    "body": {
+      "text": "Are you there?",
+      "sender": "demo-user"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "messageId": "m66",
+      "seq": 66,
+      "botState": "stopped",
+      "botBusy": null,
+      "turnEnded": false,
+      "timedOut": false,
+      "replies": [],
+      "note": "the bot is stopped: your message is queued and not waited for; read GET /bots/demo-keeper/messages?sender=demo-user&after=66 later"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/demo-sage/messages",
+    "query": {},
+    "body": {
+      "text": "Alert from monitoring",
+      "sender": "demo-uptime-monitor"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "messageId": "m65",
+      "seq": 65,
+      "botState": "running"
+    }
+  }
+}

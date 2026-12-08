@@ -1,0 +1,445 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/capabilities",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "apiVersion": 1,
+      "serverVersion": "1.1.0",
+      "integration": "modcron-test",
+      "capabilities": [
+        {
+          "id": "instance.list-bots",
+          "target": "instance",
+          "title": "List bots",
+          "description": "All bots (not terminated) with team, host, state and whether they are busy; for dropdowns.",
+          "icon": "🤖",
+          "method": "GET",
+          "path": "/bots",
+          "params": [],
+          "response": {
+            "ok": "boolean",
+            "paused": "boolean (delivery paused for the whole instance)",
+            "bots": "array of {name, team, host, state (running, stopped, starting, pending, exited, crashed, host_offline), busy (boolean or null when unknown), directMode}"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "instance.list-groups",
+          "target": "instance",
+          "title": "List groups",
+          "description": "All groups (chat, announce and log) with their mode and members; for dropdowns.",
+          "icon": "💬",
+          "method": "GET",
+          "path": "/groups",
+          "params": [],
+          "response": {
+            "ok": "boolean",
+            "groups": "array of {name, mode (chat, announce, log), active, members (names; may include team:<id> and all:bots)}"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "instance.file",
+          "target": "instance",
+          "title": "Download a file",
+          "description": "A file attached to a message (the attachment urls in message answers point here).",
+          "icon": "📎",
+          "method": "GET",
+          "path": "/files/{fileId}",
+          "params": [
+            {
+              "name": "fileId",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the file id from an attachment url"
+            }
+          ],
+          "response": {
+            "(body)": "the file"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.message",
+          "target": "bot",
+          "title": "Send a message to a bot",
+          "description": "Posts a message to a bot as the given sender and, with ?wait=N, returns the bot's reply (until its turn has ended, or until=first). Body {text, sender, attachments?}: a human or bot name sends as that principal in its conversation with the bot; any other name is an external sender.",
+          "icon": "✉️",
+          "method": "POST",
+          "path": "/bots/{bot}/messages",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            },
+            {
+              "name": "sender",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "who the message is from: a human or bot name sends as that principal, any other name is an external sender"
+            },
+            {
+              "name": "text",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "the message text (max 65536 characters); may be empty when there are attachments"
+            },
+            {
+              "name": "attachments",
+              "in": "body",
+              "type": "array",
+              "required": false,
+              "description": "files: [{name, mimeType?, data (base64) or url}]"
+            },
+            {
+              "name": "wait",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "seconds (max 120) to hold the request for the bot's reply and the end of its turn; 0 = do not wait",
+              "default": 0
+            },
+            {
+              "name": "until",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "'first': return at the bot's first reply instead of at the end of its turn"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "messageId": "string",
+            "seq": "number",
+            "botState": "string",
+            "botBusy": "boolean or null",
+            "turnEnded": "boolean (only with wait)",
+            "timedOut": "boolean (only with wait)",
+            "replies": "array of {seq, messageId, direction, from, text, sentAt, attachments} (only with wait)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.messages",
+          "target": "bot",
+          "title": "Read a bot conversation",
+          "description": "The messages of a sender's conversation with a bot after ?after=<seq>&sender=<name>; with ?wait=N it holds until the bot answers and its turn has ended (the turn-end signal is turnEnded / botBusy).",
+          "icon": "📜",
+          "method": "GET",
+          "path": "/bots/{bot}/messages",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            },
+            {
+              "name": "sender",
+              "in": "query",
+              "type": "string",
+              "required": true,
+              "description": "who the message is from: a human or bot name sends as that principal, any other name is an external sender"
+            },
+            {
+              "name": "after",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "only messages with a seq above this",
+              "default": 0
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "at most this many messages (max 500)",
+              "default": 100
+            },
+            {
+              "name": "wait",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "seconds (max 120) to hold the request for the bot's reply and the end of its turn; 0 = do not wait",
+              "default": 0
+            },
+            {
+              "name": "until",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "'first': return at the bot's first reply instead of at the end of its turn"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "botState": "string",
+            "botBusy": "boolean or null",
+            "turnEnded": "boolean",
+            "timedOut": "boolean (only with wait)",
+            "messages": "array of {seq, messageId, direction, from, text, sentAt, attachments}",
+            "lastSeq": "number"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "group.message",
+          "target": "group",
+          "title": "Send a message to a group",
+          "description": "Posts a message to a group (log groups too) as the given sender. Body {text, sender, attachments?}: a human or bot name sends as that principal (a bot must be allowed to post there), any other name is an external sender.",
+          "icon": "📢",
+          "method": "POST",
+          "path": "/groups/{group}/messages",
+          "params": [
+            {
+              "name": "group",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the group's name (a leading # is allowed)"
+            },
+            {
+              "name": "sender",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "who the message is from: a human or bot name sends as that principal, any other name is an external sender"
+            },
+            {
+              "name": "text",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "the message text (max 65536 characters); may be empty when there are attachments"
+            },
+            {
+              "name": "attachments",
+              "in": "body",
+              "type": "array",
+              "required": false,
+              "description": "files: [{name, mimeType?, data (base64) or url}]"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "messageId": "string",
+            "seq": "number",
+            "queued": "boolean (a bot's post held back by the group rate limit; then no messageId)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.start",
+          "target": "bot",
+          "title": "Start a bot",
+          "description": "Starts the bot's process on its host.",
+          "icon": "▶️",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/start",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.stop",
+          "target": "bot",
+          "title": "Stop a bot",
+          "description": "Stops the bot's process; it stays stopped until started.",
+          "icon": "⏹️",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/stop",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.restart",
+          "target": "bot",
+          "title": "Restart a bot",
+          "description": "Stops and starts the bot's process.",
+          "icon": "🔄",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/restart",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.abort",
+          "target": "bot",
+          "title": "Abort the current turn",
+          "description": "Interrupts the turn the bot is working on; the work of that turn is lost.",
+          "icon": "✋",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/abort",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.reset",
+          "target": "bot",
+          "title": "Reset the context",
+          "description": "Starts a new session: the bot forgets the conversation (its memories and files stay).",
+          "icon": "🧹",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/reset",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.clear-queue",
+          "target": "bot",
+          "title": "Clear the Pi queue",
+          "description": "Drops the steering and follow-up messages queued inside the bot's Pi.",
+          "icon": "🧽",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/clear-queue",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "instance.pause-all",
+          "target": "instance",
+          "title": "Pause all",
+          "description": "Stops all deliveries to bots (messages are still accepted and queued): the big Pause button.",
+          "icon": "⏸️",
+          "method": "POST",
+          "path": "/instance/actions/pause-all",
+          "params": [],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "paused": "boolean"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "instance.resume-all",
+          "target": "instance",
+          "title": "Resume all",
+          "description": "Resumes deliveries to bots after Pause all.",
+          "icon": "⏯️",
+          "method": "POST",
+          "path": "/instance/actions/resume-all",
+          "params": [],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "paused": "boolean"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        }
+      ]
+    }
+  }
+}

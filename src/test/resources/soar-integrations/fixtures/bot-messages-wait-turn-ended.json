@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/bots/demo-bot/messages",
+    "query": {
+      "sender": "demo-user",
+      "after": 63,
+      "wait": 5
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "bot": "demo-bot",
+      "sender": "demo-user",
+      "botState": "running",
+      "botBusy": false,
+      "turnEnded": true,
+      "timedOut": false,
+      "messages": [
+        {
+          "seq": 64,
+          "messageId": "m64",
+          "direction": "from-bot",
+          "from": "demo-bot",
+          "text": "Build #412 passed: 1 284 tests green, 0 flaky. Nothing to do on your side.",
+          "sentAt": "2026-12-08T02:12:32.112Z",
+          "attachments": []
+        }
+      ],
+      "lastSeq": 64
+    }
+  }
+}

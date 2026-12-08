@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/demo-bot/actions/restart",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "action": "restart",
+      "bot": "demo-bot",
+      "state": "running"
+    }
+  }
+}

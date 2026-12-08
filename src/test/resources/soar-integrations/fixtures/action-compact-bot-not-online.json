@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/demo-keeper/actions/compact",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 409,
+    "body": {
+      "ok": false,
+      "error": "bot keeper is not online (stopped)"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/groups/demo-ops-alerts/messages",
+    "query": {},
+    "body": {
+      "text": "build step 21 done",
+      "sender": "demo-bot"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "group": "demo-ops-alerts",
+      "queued": true,
+      "delaySeconds": 58
+    }
+  }
+}

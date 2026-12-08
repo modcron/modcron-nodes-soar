@@ -1,0 +1,725 @@
+package com.modcron.nodes.soar;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.modcron.node.Message;
+import com.modcron.node.ScheduledRun;
+import com.modcron.nodes.soar.FakeSoar.Reply;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class SoarDatatableInTest extends SoarTestBase {
+  static final String ROWS = "/api/public/datatables/tasks/records";
+  String[] page = {"[]"};
+
+  /** When set, the rows answer this instead. */
+  volatile Reply failure;
+
+  void rows(String json) {
+    page[0] = json;
+  }
+
+  void serve() {
+    soar.on(
+        "GET",
+        ROWS,
+        s -> {
+          if (failure != null) return failure;
+          int offset = Integer.parseInt(s.params().getOrDefault("offset", "0"));
+          // rows is the whole table; serve it in pages of the requested size
+          var all = FakeSoar.J.readTree(page[0]);
+          int limit = Integer.parseInt(s.params().get("limit"));
+          var out = FakeSoar.J.createArrayNode();
+          for (int i = offset; i < Math.min(all.size(), offset + limit); i++) out.add(all.get(i));
+          return ok("{\"table\":\"tasks\",\"total\":" + all.size() + ",\"rows\":" + out + "}");
+        });
+  }
+
+  static String row(int n, String title, int version) {
+    return "{\"#\":" + n + ",\"title\":\"" + title + "\",\"_version\":" + version + "}";
+  }
+
+  TestHost<SoarDatatableIn.Config> started(SoarDatatableIn node, String events, String firstRun) {
+    var h = host(new SoarDatatableIn.Config("soar", "tasks", "key", events, 30, firstRun));
+    node.start(h);
+    return h;
+  }
+
+  static void tick(TestHost<?> h) {
+    h.tick.accept(new ScheduledRun(Instant.now(), Instant.now()));
+  }
+
+  List<String> events(TestHost<?> h) {
+    return h.emitted.stream()
+        .map(e ->
+            ((Message) e[1]).tags().iterator().next()
+                + ":"
+                + ((Message) e[1]).payload().path("#").asInt())
+        .toList();
+  }
+
+  @Test
+  void fromNowThenEnteredChangedAndLeft() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    assertThat(h.every).hasSeconds(30);
+    tick(h);
+    assertThat(h.emitted).isEmpty(); // what is there is not news
+    assertThat(soar.seen.getFirst().headers().get("authorization")).isEqualTo("Bearer KEY-123");
+
+    rows("[" + row(2, "b!", 2) + "," + row(3, "c", 1) + "]"); // 1 left, 2 changed, 3 entered
+    tick(h);
+    assertThat(events(h)).containsExactly("changed:2", "entered:3", "left:1");
+    var left = (Message) h.emitted.get(2)[1];
+    assertThat(left.payload().size()).isEqualTo(1);
+
+    tick(h); // nothing changed since
+    assertThat(h.emitted).hasSize(3);
+  }
+
+  @Test
+  void aVersionChangeOutsideTheViewsColumnsIsNotAChange() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    rows("[" + row(1, "a", 2) + "]"); // same columns, only _version differs
+    tick(h);
+    assertThat(h.emitted).isEmpty();
+  }
+
+  @Test
+  void emitExistingSendsEverythingOnce() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "emit-existing");
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:1", "entered:2");
+    tick(h);
+    assertThat(h.emitted).hasSize(2);
+  }
+
+  @Test
+  void theSelectedEventsOnly() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var h = started(new SoarDatatableIn(), "entered-or-changed", "from-now");
+    tick(h);
+    rows("[" + row(2, "b", 1) + "]");
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:2"); // 1 left: not wanted
+  }
+
+  @Test
+  void pagesThroughALongView() throws Exception {
+    serve();
+    StringBuilder b = new StringBuilder("[");
+    for (int i = 1; i <= 1200; i++) b.append(i > 1 ? "," : "").append(row(i, "t" + i, 1));
+    rows(b.append("]").toString());
+    var h = started(new SoarDatatableIn(), "all", "emit-existing");
+    tick(h);
+    assertThat(h.emitted).hasSize(1200);
+    assertThat(soar.seen).hasSize(3);
+  }
+
+  @Test
+  void theSavedPlaceSurvivesARestartAndADifferentTableStartsOver() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    // a new node instance with the same node context
+    var h2 = host(new SoarDatatableIn.Config("soar", "tasks", "key", "all", 30, "from-now"));
+    h2.contexts.putAll(h.contexts);
+    new SoarDatatableIn().start(h2);
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    tick(h2);
+    assertThat(events(h2)).containsExactly("entered:2");
+  }
+
+  @Test
+  void aBadKeyFailsTheTriggerAnOutageIsRetried() throws Exception {
+    soar.on("GET", ROWS, Reply.error(503, "down"));
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    assertThat(h.failures).isEmpty();
+    assertThat(h.logLines).anyMatch(l -> l.startsWith("warn: Could not reach SOAR"));
+
+    var other = new FakeSoar();
+    try {
+      other.on("GET", ROWS, Reply.error(401, "bad key"));
+      var h2 = host(new SoarDatatableIn.Config("soar", "tasks", "key", "all", 30, "from-now"));
+      h2.services.put("soar", new SoarService(other.base()));
+      new SoarDatatableIn().start(h2);
+      tick(h2);
+      assertThat(h2.failures).isEmpty(); // the alarm at once, the failure after five
+      assertThat(h2.alarm).contains("SOAR answered 401: bad key");
+      for (int i = 1; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+        tick(h2);
+      }
+      assertThat(h2.failures).hasSize(1);
+      assertThat(h2.failures.getFirst()).hasMessageContaining("SOAR answered 401: bad key");
+      assertThat(h2.registrationClosed).isTrue();
+    } finally {
+      other.close();
+    }
+  }
+
+  @Test
+  void fiveFailuresInARowWithTheSameErrorFailTheTriggerAndASuccessResetsTheCount()
+      throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    failure = Reply.error(404, "down");
+    for (int i = 0; i < 4; i++) {
+      tick(h);
+    }
+    assertThat(h.failures).isEmpty();
+    failure = null;
+    tick(h); // a success: the count starts again
+    failure = Reply.error(404, "down");
+    for (int i = 0; i < 4; i++) {
+      tick(h);
+    }
+    assertThat(h.failures).isEmpty();
+    failure = Reply.error(409, "other"); // a different status does not add to the count
+    tick(h);
+    assertThat(h.failures).isEmpty();
+    failure = Reply.error(404, "down");
+    for (int i = 0; i < 4; i++) {
+      tick(h);
+    }
+    assertThat(h.failures).isEmpty();
+    tick(h); // the fifth in a row
+    assertThat(h.failures).hasSize(1);
+    assertThat(h.failures.getFirst())
+        .hasMessageContaining("5 failures in a row")
+        .hasMessageContaining("SOAR answered 404: down");
+    assertThat(h.registrationClosed).isTrue();
+  }
+
+  @Test
+  void triggeredByHandItPollsOnceNowAsATickWould() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var node = new SoarDatatableIn();
+    var h = started(node, "all", "from-now");
+    node.trigger(h, null);
+    assertThat(h.emitted).isEmpty(); // a first run from now, as a tick would make it
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    node.trigger(h, null);
+    assertThat(events(h)).containsExactly("entered:2");
+    tick(h); // the tick goes on from the same place
+    assertThat(h.emitted).hasSize(1);
+    assertThatThrownBy(() -> node.trigger(h, FakeSoar.J.createObjectNode()))
+        .isInstanceOf(com.modcron.node.NodeError.class)
+        .hasMessage("This trigger takes no payload");
+  }
+
+  @Test
+  void aFailedPollByHandIsTheCallersAndKeepsThePlace() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var node = new SoarDatatableIn();
+    var h = started(node, "all", "from-now");
+    node.trigger(h, null);
+    var place =
+        h.context(com.modcron.node.Context.Level.NODE).get(SoarDatatableIn.STATE_KEY).deepCopy();
+    failure = Reply.error(401, "bad key");
+    assertThatThrownBy(() -> node.trigger(h, null))
+        .isInstanceOf(com.modcron.node.NodeError.class)
+        .hasMessageContaining("401");
+    assertThat(h.failures).isEmpty(); // a tick would fail the trigger; by hand it only reports
+    assertThat(h.registrationClosed).isFalse();
+    assertThat(h.context(com.modcron.node.Context.Level.NODE).get(SoarDatatableIn.STATE_KEY))
+        .isEqualTo(place);
+    assertThat(h.logLines).anyMatch(l -> l.contains("triggered by hand"));
+  }
+
+  @Test
+  void aPollRunningRefusesATriggerByHand() throws Exception {
+    var inPoll = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    soar.on(
+        "GET",
+        ROWS,
+        s -> {
+          inPoll.countDown();
+          try {
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          return ok("{\"table\":\"tasks\",\"total\":0,\"rows\":[]}");
+        });
+    var node = new SoarDatatableIn();
+    var h = started(node, "all", "from-now");
+    var scheduled = java.util.concurrent.CompletableFuture.runAsync(() -> tick(h));
+    assertThat(inPoll.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    assertThatThrownBy(() -> node.trigger(h, null))
+        .isInstanceOf(com.modcron.node.AlreadyBeingTriggered.class)
+        .hasMessage("It is already being triggered");
+    release.countDown();
+    scheduled.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    node.trigger(h, null);
+  }
+
+  @Test
+  void validates() {
+    var node = new SoarDatatableIn();
+    var d = TestHost.draft(false, false, Set.of("key"));
+    assertThat(
+            node.validate(new SoarDatatableIn.Config("soar", "t", "key", "all", 60, "from-now"), d))
+        .isEmpty();
+    assertThat(node.validate(new SoarDatatableIn.Config("soar", "", "", "x", 2, "y"), d))
+        .extracting("field")
+        .contains("table", "secret", "events", "intervalSeconds", "firstRun");
+  }
+
+  /** A table of n rows served in pages; {@code between} runs when the second page is asked for. */
+  List<tools.jackson.databind.node.ObjectNode> table(int n) throws Exception {
+    List<tools.jackson.databind.node.ObjectNode> table = new java.util.ArrayList<>();
+    for (int i = 1; i <= n; i++) {
+      table.add((tools.jackson.databind.node.ObjectNode) FakeSoar.J.readTree(row(i, "t" + i, 1)));
+    }
+    return table;
+  }
+
+  void serveTable(
+      List<tools.jackson.databind.node.ObjectNode> table, java.util.function.BooleanSupplier hook) {
+    soar.on(
+        "GET",
+        ROWS,
+        s -> {
+          int offset = Integer.parseInt(s.params().getOrDefault("offset", "0"));
+          int limit = Integer.parseInt(s.params().get("limit"));
+          synchronized (table) {
+            if (offset > 0) {
+              hook.getAsBoolean();
+            }
+            var out = FakeSoar.J.createArrayNode();
+            for (int i = offset; i < Math.min(table.size(), offset + limit); i++) {
+              out.add(table.get(i));
+            }
+            return ok("{\"total\":" + table.size() + ",\"rows\":" + out + "}");
+          }
+        });
+  }
+
+  @Test
+  void aDeleteBetweenPagesGivesNoFalseLeftAndTheRealLeftComesOnePollLater() throws Exception {
+    var table = table(1000);
+    boolean[] armed = {false};
+    serveTable(
+        table,
+        () -> {
+          if (armed[0]) {
+            armed[0] = false;
+            table.removeFirst(); // record 1 is deleted while the node is between pages
+          }
+          return true;
+        });
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    armed[0] = true;
+    tick(h);
+    assertThat(events(h))
+        .as("the view is read again, record 1 is only provisionally gone")
+        .isEmpty();
+    tick(h);
+    assertThat(events(h)).containsExactly("left:1");
+    tick(h);
+    assertThat(events(h)).containsExactly("left:1");
+  }
+
+  @Test
+  void aDeleteAndAnInsertBetweenPagesDoNotMakeARecordLeaveAndEnter() throws Exception {
+    var table = table(1000);
+    boolean[] armed = {false};
+    serveTable(
+        table,
+        () -> {
+          if (armed[0]) {
+            armed[0] = false;
+            table.removeFirst(); // the total stays 1,000, so only the rows tell
+            table.add(
+                (tools.jackson.databind.node.ObjectNode)
+                    FakeSoar.J.readTree(row(1001, "t1001", 1)));
+          }
+          return true;
+        });
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    armed[0] = true;
+    tick(h);
+    tick(h);
+    assertThat(events(h)).doesNotContain("left:501", "entered:501");
+  }
+
+  @Test
+  void theSavedPlaceIsWrittenOnlyWhenItChanged() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    int[] sets = {0};
+    var h =
+        new TestHost<>(new SoarDatatableIn.Config("soar", "tasks", "key", "all", 30, "from-now")) {
+          @Override
+          public com.modcron.node.Context context(com.modcron.node.Context.Level level) {
+            var c = super.context(level);
+            return new com.modcron.node.Context() {
+              public tools.jackson.databind.JsonNode get(String k) {
+                return c.get(k);
+              }
+
+              public void set(String k, tools.jackson.databind.JsonNode v) {
+                if (k.equals(SoarDatatableIn.STATE_KEY)) {
+                  sets[0]++; // the place; the outbox and its count are small or one-off
+                }
+                c.set(k, v);
+              }
+
+              public void delete(String k) {
+                c.delete(k);
+              }
+
+              public tools.jackson.databind.JsonNode update(
+                  String k, java.util.function.UnaryOperator<tools.jackson.databind.JsonNode> f) {
+                return c.update(k, f);
+              }
+
+              public Set<String> keys() {
+                return c.keys();
+              }
+            };
+          }
+        };
+    h.secrets.put("key", "KEY-123");
+    h.services.put("soar", new SoarService(soar.base()));
+    new SoarDatatableIn().start(h);
+    tick(h);
+    tick(h);
+    tick(h);
+    assertThat(sets[0]).isEqualTo(1);
+    rows("[" + row(1, "a", 1) + "," + row(2, "b!", 2) + "]");
+    tick(h);
+    assertThat(sets[0]).isEqualTo(2);
+    assertThat(events(h)).containsExactly("changed:2");
+  }
+
+  /** a stopped trigger's poll ends between two pages and saves nothing half-read. */
+  @Test
+  void aStopEndsThePollBetweenTwoPagesAndSavesNothingHalfRead() throws Exception {
+    var node = new SoarDatatableIn();
+    TestHost<?>[] hold = {null};
+    boolean[] stopOnRead = {false};
+    soar.on(
+        "GET",
+        ROWS,
+        s -> {
+          int offset = Integer.parseInt(s.params().getOrDefault("offset", "0"));
+          if (stopOnRead[0]) {
+            node.stop((TestHost<SoarDatatableIn.Config>) hold[0]); // stopped while page 1 is read
+          }
+          var page = new StringBuilder("[");
+          for (int i = offset + 1; i <= Math.min(700, offset + 500); i++) {
+            page.append(i > offset + 1 ? "," : "").append(row(i, stopOnRead[0] ? "new" : "r", 1));
+          }
+          return Reply.ok("{\"table\":\"tasks\",\"total\":700,\"rows\":" + page + "]}");
+        });
+    var h = started(node, "all", "from-now");
+    hold[0] = h;
+    tick(h);
+    var place = h.contexts.get(com.modcron.node.Context.Level.NODE).get(SoarDatatableIn.STATE_KEY);
+    stopOnRead[0] = true; // every record changed, but the poll is stopped after page 1
+    tick(h);
+    assertThat(h.emitted).isEmpty();
+    assertThat(h.contexts.get(com.modcron.node.Context.Level.NODE).get(SoarDatatableIn.STATE_KEY))
+        .isEqualTo(place);
+    assertThat(soar.seen.stream().filter(x -> x.path().equals(ROWS))).hasSize(2 + 1);
+  }
+
+  /** a poll cut short (disabled part-way) used to send all again. */
+  @Test
+  void aPollCutShortSendsNothingTwice() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    rows(
+        "["
+            + row(1, "a", 1)
+            + ","
+            + row(2, "b", 1)
+            + ","
+            + row(3, "c", 1)
+            + ","
+            + row(4, "d", 1)
+            + "]");
+    int[] emits = {0};
+    var cut =
+        new TestHost<>(new SoarDatatableIn.Config("soar", "tasks", "key", "all", 30, "from-now")) {
+          @Override
+          public void emit(String output, com.modcron.node.Message message) {
+            if (++emits[0] == 3) {
+              throw new com.modcron.node.TriggerDisabled("disabled"); // the third is refused
+            }
+            super.emit(output, message);
+          }
+        };
+    cut.secrets.putAll(h.secrets);
+    cut.services.putAll(h.services);
+    cut.contexts.putAll(h.contexts);
+    cut.recordFailures = true;
+    var node = new SoarDatatableIn();
+    node.start(cut);
+    tick(cut); // sends 2 and 3, then the trigger is disabled
+    tick(cut); // sends 4 only, from where it stopped
+    tick(cut); // nothing new
+    assertThat(events(cut)).containsExactly("entered:2", "entered:3", "entered:4");
+    assertThat(cut.contexts.get(com.modcron.node.Context.Level.NODE))
+        .doesNotContainKeys(SoarDatatableIn.OUTBOX_KEY, SoarDatatableIn.SENT_KEY);
+  }
+
+  /** the record limit is an alarm, and records past it never "leave". */
+  @Test
+  void overTheRecordLimitTheAlarmSaysSoAndRecordsPastItDoNotLeave() throws Exception {
+    serve();
+    int max = SoarDatatableIn.MAX_RECORDS;
+    StringBuilder all = new StringBuilder("[");
+    for (int i = 1; i <= max - 2; i++) {
+      all.append(i > 1 ? "," : "").append(row(i, "r", 1));
+    }
+    rows(all + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    assertThat(h.alarm).isNull();
+    // Five more: the view has max + 3, the last three are past the limit.
+    for (int i = max - 1; i <= max + 3; i++) {
+      all.append(",").append(row(i, "r", 1));
+    }
+    rows(all + "]");
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:" + (max - 1), "entered:" + max);
+    assertThat(h.alarm)
+        .startsWith("Test node follows only the first " + max + " records of the view, which has")
+        .contains("records after #" + max);
+    assertThat(h.logLines).anyMatch(l -> l.startsWith("warn: Test node follows only"));
+    tick(h); // still over: the alarm stays, nothing leaves
+    assertThat(h.alarm).isNotNull();
+    assertThat(events(h)).hasSize(2);
+    // Back under the limit: the alarm ends, and the records past it are new to the trigger.
+    StringBuilder fewer = new StringBuilder("[");
+    for (int i = 4; i <= max + 3; i++) {
+      fewer.append(i > 4 ? "," : "").append(row(i, "r", 1));
+    }
+    rows(fewer + "]");
+    tick(h);
+    assertThat(h.alarm).isNull();
+    assertThat(events(h)).doesNotContain("left:" + (max + 1));
+  }
+
+  // ------------------------------------------------- outages and the key (the poller rule)
+
+  long count(TestHost<?> h, String prefix) {
+    return h.logLines.stream().filter(l -> l.startsWith(prefix)).count();
+  }
+
+  @Test
+  void anOutageNeverFailsTheTriggerAndLogsOneLineAtItsStartAndOneAtItsEnd() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    h.clock =
+        java.time.Clock.fixed(Instant.parse("2026-12-03T01:02:00Z"), java.time.ZoneOffset.UTC);
+    tick(h);
+    soar.down();
+    for (int i = 0; i < 10; i++) {
+      tick(h);
+      h.advance(java.time.Duration.ofMinutes(15)); // past any back-off, so each tick polls
+    }
+    assertThat(h.failures).isEmpty();
+    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(10);
+    assertThat(h.logLines.stream().filter(l -> l.startsWith("error: ")))
+        .singleElement()
+        .asString()
+        .startsWith("error: Test node has not reached SOAR since 01:02 UTC (")
+        .endsWith("; still retrying");
+    // The node's alarm is raised at every try, always with the same text, and stays up.
+    assertThat(h.alarms).hasSize(10);
+    assertThat(h.alarms.stream().distinct())
+        .singleElement()
+        .asString()
+        .startsWith("Test node has not reached SOAR since 01:02 UTC (");
+    assertThat(h.alarm).isNotNull();
+    soar.up();
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:2");
+    assertThat(h.logLines.stream().filter(l -> l.startsWith("info: Test node reached")))
+        .containsExactly("info: Test node reached SOAR again after 150 minutes");
+    assertThat(h.alarm).isNull();
+    assertThat(h.alarmsCleared.get()).isPositive();
+    tick(h);
+    assertThat(count(h, "info: Test node reached")).isEqualTo(1);
+  }
+
+  @Test
+  void duringAnOutageTheWaitGrowsToFifteenMinutesAndNoMore() throws Exception {
+    serve();
+    rows("[]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    h.clock =
+        java.time.Clock.fixed(Instant.parse("2026-12-03T01:00:00Z"), java.time.ZoneOffset.UTC);
+    tick(h);
+    failure = Reply.error(503, "down");
+    for (int i = 0; i < 12; i++) { // 2 s, 4 s ... 4096 s: the waits reach the cap
+      tick(h);
+      h.advance(java.time.Duration.ofMinutes(15));
+    }
+    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(12);
+    assertThat(h.logLines.getLast()).contains("next in about 900 s", "503");
+    tick(h); // a try now; the next one 15 minutes less half the 30 s interval later
+    h.advance(java.time.Duration.ofMinutes(14));
+    tick(h);
+    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(13);
+    h.advance(java.time.Duration.ofSeconds(45));
+    tick(h);
+    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(14);
+    assertThat(h.failures).isEmpty();
+  }
+
+  /**
+   * The rule: a refused key never fails the trigger on the first answer; the alarm is raised
+   * at once, polling goes on at the normal interval, and it fails after five in a row.
+   */
+  @Test
+  void aRefusedKeyRaisesTheAlarmAtOnceAndFailsTheTriggerAfterFive() throws Exception {
+    serve();
+    rows("[]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    failure = Reply.error(401, "bad key");
+    tick(h);
+    assertThat(h.failures).isEmpty();
+    assertThat(h.alarm)
+        .isEqualTo(
+            "The service 'soar' may need signing in again (SOAR refused the key): SOAR answered"
+                + " 401: bad key");
+    for (int i = 2; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+      tick(h);
+    }
+    assertThat(h.failures).isEmpty();
+    tick(h);
+    assertThat(h.failures)
+        .singleElement()
+        .extracting(Throwable::getMessage)
+        .asString()
+        .startsWith(
+            "The service 'soar' needs signing in again (SOAR refused the key): SOAR answered"
+                + " 401: bad key");
+    assertThat(h.registrationClosed).isTrue();
+  }
+
+  @Test
+  void a403NamesBothCausesAndAGoodPollClearsTheAlarmAndTheCount() throws Exception {
+    serve();
+    rows("[]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    failure = Reply.error(403, "no access to this table");
+    for (int i = 1; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+      tick(h);
+    }
+    assertThat(h.alarm)
+        .isEqualTo(
+            "SOAR refused access (SOAR answered 403: no access to this table): the key of the"
+                + " service 'soar' may be wrong, or it has no rights to this table");
+    failure = null;
+    tick(h);
+    assertThat(h.alarm).isNull();
+    failure = Reply.error(403, "no access to this table");
+    for (int i = 1; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+      tick(h);
+    }
+    assertThat(h.failures).isEmpty(); // the count started again
+    tick(h);
+    assertThat(h.failures)
+        .singleElement()
+        .extracting(Throwable::getMessage)
+        .asString()
+        .startsWith(
+            "SOAR refused access (SOAR answered 403: no access to this table): the key of the"
+                + " service 'soar' may be wrong, or it has no rights to this table. Polling has"
+                + " stopped");
+  }
+
+  /** A 500 is an outage too: alarm, never a failure; the same status with another text counts. */
+  @Test
+  void a500IsAnOutageAndTheSameStatusWithAnotherTextIsTheSameError() throws Exception {
+    serve();
+    rows("[]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    failure = Reply.error(500, "Internal error, request 1");
+    for (int i = 0; i < 8; i++) {
+      tick(h);
+      h.advance(java.time.Duration.ofMinutes(15));
+    }
+    assertThat(h.failures).isEmpty();
+    assertThat(h.alarm).contains("has not reached SOAR");
+    for (int i = 0; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+      failure = Reply.error(404, "No such table (request " + i + ")");
+      tick(h);
+    }
+    assertThat(h.failures).hasSize(1);
+  }
+
+  @Test
+  void triggeredByHandDuringAnOutageItTriesAtOnceAndReportsTheRealError() throws Exception {
+    serve();
+    rows("[]");
+    var node = new SoarDatatableIn();
+    var h = started(node, "all", "from-now");
+    tick(h);
+    soar.down();
+    for (int i = 0; i < 8; i++) {
+      tick(h); // the waits grow beyond the interval: later ticks are skipped
+    }
+    assertThatThrownBy(() -> node.trigger(h, null))
+        .isInstanceOf(com.modcron.node.NodeError.class)
+        .hasMessageStartingWith("The call to SOAR failed");
+    soar.up();
+    node.trigger(h, null);
+    assertThat(count(h, "info: Test node reached SOAR again")).isEqualTo(1);
+    assertThat(h.failures).isEmpty();
+  }
+
+  /** A listener gone stale during a reset refuses the alarm: a failed poll ends quietly. */
+  @Test
+  void aStaleHostThatRefusesTheAlarmEndsAFailedPollQuietly() throws Exception {
+    soar.on("GET", ROWS, Reply.error(503, "down"));
+    var h =
+        new TestHost<>(new SoarDatatableIn.Config("soar", "tasks", "key", "all", 30, "from-now")) {
+          @Override
+          public void alarm(String text) {
+            throw new com.modcron.node.TriggerDisabled("stale");
+          }
+        };
+    h.secrets.put("key", "KEY-123");
+    h.services.put("soar", new SoarService(soar.base()));
+    h.recordFailures = true;
+    new SoarDatatableIn().start(h);
+    var uncaught = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+    Thread t =
+        Thread.ofVirtual()
+            .uncaughtExceptionHandler((th, e) -> uncaught.set(e))
+            .start(() -> tick(h));
+    t.join();
+    assertThat(uncaught.get()).isNull();
+  }
+}

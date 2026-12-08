@@ -1,0 +1,13 @@
+Modcron SOAR nodes
+Copyright 2026 Luumo Factory Limited
+
+This product is a plugin for Modcron and is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Bundled in the plugin jar (shaded in and relocated to com.modcron.nodes.soar.kit):
+
+  Modcron plugin kit 0.1.0 (com.modcron:modcron-plugin-kit)
+    Copyright 2026 Luumo Factory Limited. Apache License 2.0, the same licence as this plugin (see LICENSE).
+    https://github.com/modcron/modcron-plugin-kit
+
+Third-party software: none is bundled. The Modcron Node API and Jackson are provided by the Modcron server that
+loads the plugin and are not part of this jar. It talks to a SOAR server over HTTP and contains none of SOAR's code.

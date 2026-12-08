@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/bots",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 401,
+    "body": {
+      "ok": false,
+      "error": "invalid key (wrong, rotated or revoked)"
+    }
+  }
+}

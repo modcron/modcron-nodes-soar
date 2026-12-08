@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/bots/demo-bot/messages",
+    "query": {
+      "sender": "demo-user",
+      "after": 63,
+      "wait": 5
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "bot": "demo-bot",
+      "sender": "demo-user",
+      "botState": "running",
+      "botBusy": false,
+      "turnEnded": false,
+      "timedOut": true,
+      "messages": [],
+      "lastSeq": 63
+    }
+  }
+}

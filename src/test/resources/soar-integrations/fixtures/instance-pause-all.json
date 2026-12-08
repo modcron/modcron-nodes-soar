@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/instance/actions/pause-all",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "action": "pause-all",
+      "paused": true
+    }
+  }
+}

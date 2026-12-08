@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/instance/actions/resume-all",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "action": "resume-all",
+      "paused": false
+    }
+  }
+}

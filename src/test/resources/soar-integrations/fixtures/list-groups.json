@@ -1,0 +1,79 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/groups",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "groups": [
+        {
+          "name": "demo-ops-alerts",
+          "mode": "chat",
+          "active": true,
+          "members": [
+            "demo-user",
+            "kim",
+            "demo-bot"
+          ]
+        },
+        {
+          "name": "demo-design-chat",
+          "mode": "chat",
+          "active": true,
+          "members": [
+            "demo-user",
+            "kim",
+            "demo-dot",
+            "demo-bolt"
+          ]
+        },
+        {
+          "name": "demo-incident-0001",
+          "mode": "chat",
+          "active": true,
+          "members": [
+            "demo-user",
+            "demo-bolt",
+            "demo-bot"
+          ]
+        },
+        {
+          "name": "log-demo-deploys",
+          "mode": "log",
+          "active": true,
+          "members": [
+            "demo-user"
+          ]
+        },
+        {
+          "name": "demo-planning",
+          "mode": "chat",
+          "active": true,
+          "members": [
+            "demo-user",
+            "kim",
+            "demo-bolt",
+            "demo-bot",
+            "demo-dot",
+            "demo-writer"
+          ]
+        },
+        {
+          "name": "demo-digest",
+          "mode": "chat",
+          "active": true,
+          "members": [
+            "demo-user",
+            "demo-sage",
+            "demo-walker",
+            "demo-pen"
+          ]
+        }
+      ]
+    }
+  }
+}

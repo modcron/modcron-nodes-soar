@@ -1,0 +1,89 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/bots",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "paused": false,
+      "bots": [
+        {
+          "name": "demo-keeper",
+          "team": "research",
+          "host": "host-a",
+          "state": "stopped",
+          "busy": null,
+          "directMode": false
+        },
+        {
+          "name": "demo-bolt",
+          "team": "platform",
+          "host": "host-a",
+          "state": "running",
+          "busy": true,
+          "directMode": false
+        },
+        {
+          "name": "demo-walker",
+          "team": "research",
+          "host": "host-b",
+          "state": "host_offline",
+          "busy": null,
+          "directMode": false
+        },
+        {
+          "name": "demo-bot",
+          "team": "platform",
+          "host": "host-a",
+          "state": "running",
+          "busy": false,
+          "directMode": false
+        },
+        {
+          "name": "demo-sage",
+          "team": "research",
+          "host": "host-a",
+          "state": "running",
+          "busy": false,
+          "directMode": false
+        },
+        {
+          "name": "demo-dot",
+          "team": "platform",
+          "host": "host-a",
+          "state": "running",
+          "busy": false,
+          "directMode": false
+        },
+        {
+          "name": "demo-pen",
+          "team": "research",
+          "host": "host-b",
+          "state": "host_offline",
+          "busy": null,
+          "directMode": false
+        },
+        {
+          "name": "demo-notes-group",
+          "team": "platform",
+          "host": "host-a",
+          "state": "running",
+          "busy": false,
+          "directMode": true
+        },
+        {
+          "name": "demo-writer",
+          "team": "platform",
+          "host": "host-a",
+          "state": "running",
+          "busy": true,
+          "directMode": false
+        }
+      ]
+    }
+  }
+}

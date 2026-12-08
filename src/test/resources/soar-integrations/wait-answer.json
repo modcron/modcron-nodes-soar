@@ -1,0 +1,26 @@
+{
+  "ok" : true,
+  "messageId" : "m9",
+  "seq" : 9,
+  "botState" : "running",
+  "botBusy" : false,
+  "turnEnded" : true,
+  "timedOut" : false,
+  "replies" : [ {
+    "seq" : 10,
+    "messageId" : "m10",
+    "direction" : "from-bot",
+    "from" : "demo-support",
+    "text" : "on it...",
+    "sentAt" : "2026-12-08T00:01:11.717Z",
+    "attachments" : [ ]
+  }, {
+    "seq" : 12,
+    "messageId" : "m12",
+    "direction" : "from-bot",
+    "from" : "demo-support",
+    "text" : "Order 17 shipped yesterday.",
+    "sentAt" : "2026-12-08T00:01:13.230Z",
+    "attachments" : [ ]
+  } ]
+}

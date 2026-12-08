@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/demo-bot/messages",
+    "query": {
+      "wait": 2
+    },
+    "body": {
+      "text": "Can you summarise the last build?",
+      "sender": "demo-user"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "messageId": "m63",
+      "seq": 63,
+      "botState": "running",
+      "botBusy": false,
+      "turnEnded": false,
+      "timedOut": true,
+      "replies": []
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/groups/demo-announcements/messages",
+    "query": {},
+    "body": {
+      "text": "Maintenance window tonight",
+      "sender": "demo-bot"
+    }
+  },
+  "response": {
+    "status": 403,
+    "body": {
+      "ok": false,
+      "error": "#demo-announcements is a 📢 announce group: only humans can post there, so you cannot reply in the group. If you need to respond to an announcement, send a direct message to its sender: send_message({\"to\": \"<sender>\", \"text\": \"...\"})."
+    }
+  }
+}

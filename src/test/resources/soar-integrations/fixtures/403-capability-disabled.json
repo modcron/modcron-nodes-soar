@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/demo-bot/actions/compact",
+    "query": {},
+    "body": null
+  },
+  "response": {
+    "status": 403,
+    "body": {
+      "ok": false,
+      "error": "the capability 'bot.compact' is disabled for this integration (an admin can enable it in Settings → Modcron)",
+      "capability": "bot.compact"
+    }
+  }
+}

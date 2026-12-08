@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/groups/log-demo-deploys/messages",
+    "query": {},
+    "body": {
+      "text": "deploy finished",
+      "sender": "demo-ci-runner"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "group": "log-demo-deploys",
+      "messageId": "m68",
+      "seq": 68
+    }
+  }
+}
