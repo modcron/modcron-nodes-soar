@@ -154,7 +154,7 @@ Built from SOAR's documentation of remote callers; tested against `FakeRemote` o
 
 ## Build
 
-Needs Java 26 or newer and Maven, and is built for **Node API 0.6** (live choices). **This repository cannot be built from outside yet:** it compiles against the Modcron Node API (`com.modcron:modcron-node-api`) and the plugin kit (`modcron-plugin-kit`, a public repository of its own), and its tests run on the Modcron engine and test harness. The Node API, engine and test harness are not public yet; the Node API will be published as its own public repository. Until then the jar attached to each release is the way to get the plugin.
+Needs Java 26 or newer and Maven, and is built for **Node API 0.6** (live choices). It compiles against the [Modcron Node API](https://github.com/modcron/modcron-node-api) (`com.modcron:modcron-node-api`; its [releases page](https://github.com/modcron/modcron-node-api/releases) has the jar and the `mvn install:install-file` command in its README) and the plugin kit (`modcron-plugin-kit`, a public repository of its own; build it from source with `mvn install` after installing the Node API). Its tests run on Modcron's engine and test harness, which are not public yet, so the full `mvn verify` cannot be run from outside yet. The jar attached to each release is the way to get the plugin without building it.
 
 With them installed in your local Maven repository, `mvn package` builds it.
 
