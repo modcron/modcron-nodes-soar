@@ -1,0 +1,330 @@
+package com.modcron.nodes.soar;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.modcron.node.Choice;
+import com.modcron.node.Param;
+import com.modcron.nodes.soar.FakeSoar.Reply;
+import com.modcron.testing.NodeHarness;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * The live lists of the integration nodes' forms (Node API 0.6), asked as a form asks ({@code
+ * NodeHarness.options} and {@code params}), against a stand-in SOAR answering the recorded fixtures.
+ */
+class LiveListsTest {
+  FakeSoar soar;
+  NodeHarness h;
+
+  @BeforeEach
+  void up() throws Exception {
+    soar = Recorded.standIn();
+    soar.on("GET", Recorded.API + "/bots", Recorded.keyedReply("list-bots"));
+    soar.on("GET", Recorded.API + "/groups", Recorded.keyedReply("list-groups"));
+  }
+
+  @AfterEach
+  void down() {
+    if (h != null) {
+      h.close();
+    }
+    soar.close();
+  }
+
+  NodeHarness start(Class<?> type, Map<String, Object> config) {
+    return start(type, config, Recorded.KEY);
+  }
+
+  NodeHarness start(Class<?> type, Map<String, Object> config, String key) {
+    Map<String, Object> c = new HashMap<>(config);
+    c.put("service", "soar");
+    h =
+        NodeHarness.of(type)
+            .config(c)
+            .service("soar", new SoarIntegrationService(soar.base(), key))
+            .start();
+    return h;
+  }
+
+  static List<String> values(List<Choice> choices) {
+    return choices.stream().map(Choice::value).toList();
+  }
+
+  static List<String> recorded(String fixture, String list) {
+    List<String> names = new ArrayList<>();
+    Recorded.body(fixture).path(list).forEach(x -> names.add(x.path("name").asString()));
+    return names;
+  }
+
+  @Test
+  void theBotsAreSoarsRecordedBotsWithTeamAndState() {
+    start(SoarIntegrationBot.class, Map.of("bot", "demo-bot", "sender", "demo-user", "text", "hi"));
+    List<Choice> bots = h.options("bot");
+    assertThat(values(bots)).containsExactlyElementsOf(recorded("list-bots", "bots"));
+    Choice keeper = bots.getFirst();
+    assertThat(keeper.label()).isEqualTo("demo-keeper");
+    assertThat(keeper.description()).isEqualTo("team research, stopped");
+    Choice bolt = bots.get(1);
+    assertThat(bolt.description()).isEqualTo("team platform, running, busy");
+    assertThat(bots.get(2).description()).isEqualTo("team research, host offline");
+    assertThat(soar.requests("GET", Recorded.API + "/bots").getFirst().headers().get("authorization"))
+        .isEqualTo("Bearer " + Recorded.KEY);
+  }
+
+  @Test
+  void theGroupsAreSoarsRecordedGroupsLogGroupsToo() {
+    start(SoarIntegrationGroup.class, Map.of("group", "log-demo-deploys", "sender", "ci", "text", "hi"));
+    List<Choice> groups = h.options("group");
+    assertThat(values(groups)).containsExactlyElementsOf(recorded("list-groups", "groups"));
+    Choice log = groups.stream().filter(g -> g.value().equals("log-demo-deploys")).findFirst().get();
+    assertThat(log.description()).isEqualTo("log group, 1 member");
+    assertThat(groups.getFirst().description()).isEqualTo("chat group, 3 members");
+  }
+
+  @Test
+  void theActionsAreTheRecordedActionCapabilities() {
+    start(SoarIntegrationAction.class, Map.of("action", "bot.restart", "bot", "demo-bot"));
+    List<Choice> actions = h.options("action");
+    List<String> expected = new ArrayList<>();
+    for (JsonNode c : Recorded.body("capabilities").path("capabilities")) {
+      if (c.path("method").asString().equals("POST") && c.path("path").asString().contains("/actions/")) {
+        expected.add(c.path("id").asString());
+      }
+    }
+    assertThat(values(actions)).containsExactlyElementsOf(expected).hasSize(9);
+    Choice restart = actions.stream().filter(a -> a.value().equals("bot.restart")).findFirst().get();
+    assertThat(restart.label()).isEqualTo("Restart a bot (bot.restart)");
+    assertThat(restart.description()).isEqualTo("Stops and starts the bot's process.");
+    assertThat(values(h.options("bot"))).contains("demo-bot");
+  }
+
+  @Test
+  void aSwitchedOffActionIsNotOffered() throws Exception {
+    soar.close();
+    soar = Recorded.standIn("capabilities-compact-disabled");
+    start(SoarIntegrationAction.class, Map.of("action", "bot.restart", "bot", "demo-bot"));
+    assertThat(values(h.options("action"))).hasSize(8).doesNotContain("bot.compact");
+  }
+
+  @Test
+  void theRecordedActionsTakeNoParametersBeyondTheBot() {
+    start(SoarIntegrationAction.class, Map.of("action", "bot.restart", "bot", "demo-bot"));
+    assertThat(h.params("params")).isEmpty();
+    h.close();
+    start(SoarIntegrationAction.class, Map.of("action", "instance.pause-all"));
+    assertThat(h.params("params")).isEmpty();
+  }
+
+  @Test
+  void noActionChosenYetHasNoParameters() throws Exception {
+    // The form asks with what it has; an empty action is a form not yet filled in.
+    assertThat(LiveLists.params(null, "soar", " ")).isEmpty();
+  }
+
+  @Test
+  void anActionSoarDoesNotOfferHasNoParametersAndSaysWhy() throws Exception {
+    soar.close();
+    soar = Recorded.standIn("capabilities-compact-disabled");
+    start(SoarIntegrationAction.class, Map.of("action", "bot.compact", "bot", "demo-bot"));
+    assertThatThrownBy(() -> h.params("params"))
+        .hasMessageStartingWith("SOAR does not offer this action to this integration");
+  }
+
+  @Test
+  void soarsParameterDescriptionsBecomeFormInputs() {
+    // The recorded capability of reading a conversation has every kind SOAR uses today.
+    JsonNode messages =
+        LiveLists.capability(Recorded.body("capabilities"), "bot.messages").path("params");
+    List<Param> ps = new ArrayList<>();
+    for (JsonNode p : messages) {
+      if (!LiveLists.covered(p)) {
+        ps.add(LiveLists.param(p));
+      }
+    }
+    assertThat(ps.stream().map(Param::name)).containsExactly("sender", "after", "limit", "wait", "until");
+    Param sender = ps.get(0);
+    assertThat(sender.type()).isEqualTo("string");
+    assertThat(sender.required()).isTrue();
+    assertThat(sender.description()).endsWith("(in the query)");
+    Param wait = ps.get(3);
+    assertThat(wait.type()).isEqualTo("number");
+    assertThat(wait.required()).isFalse();
+    assertThat(wait.defaultValue().asInt()).isEqualTo(0);
+    JsonNode attachments =
+        LiveLists.capability(Recorded.body("capabilities"), "bot.message").path("params").get(3);
+    Param a = LiveLists.param(attachments);
+    assertThat(a.type()).isEqualTo("string");
+    assertThat(a.description()).contains("SOAR's type array, as JSON").endsWith("(in the body)");
+  }
+
+  @Test
+  void aRefusedKeyIsSaidInWordsInTheForm() {
+    String wrong = "mck_ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    start(SoarIntegrationBot.class, Map.of("bot", "demo-bot", "sender", "demo-user", "text", "hi"), wrong);
+    assertThatThrownBy(() -> h.options("bot"))
+        .hasMessage(Integration.KEY_REFUSED)
+        .satisfies(e -> assertThat(e.getMessage()).doesNotContain(wrong));
+  }
+
+  @Test
+  void soarOutOfReachIsSaidInWordsInTheForm() {
+    start(SoarIntegrationGroup.class, Map.of("group", "ops", "sender", "ci", "text", "hi"));
+    soar.close();
+    assertThatThrownBy(() -> h.options("group"))
+        .hasMessageStartingWith("Could not reach SOAR")
+        .satisfies(e -> assertThat(e.getMessage()).doesNotContain(Recorded.KEY));
+  }
+
+  @Test
+  void aWebPageInTheFormIsSaidInWordsWithoutThePage() {
+    start(SoarIntegrationBot.class, Map.of("bot", "demo-bot", "sender", "demo-user", "text", "hi"));
+    // A proxy in front of SOAR now answers on its port with an error page.
+    soar.close();
+    try {
+      soar = new FakeSoar(java.net.URI.create(soar.base()).getPort());
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+    soar.on(
+        "GET",
+        Recorded.API + "/bots",
+        new Reply(
+            502,
+            "<html><body>MARKER-IN-THE-PAGE</body></html>".getBytes(),
+            Map.of("Content-Type", "text/html")));
+    assertThatThrownBy(() -> h.options("bot"))
+        .hasMessageStartingWith("SOAR's address answered with a web page, not SOAR (HTTP 502")
+        .satisfies(e -> assertThat(e.getMessage()).doesNotContain("MARKER"));
+  }
+
+  // ------------------------------------------------------- saved configs and the run
+
+  @Test
+  void savedConfigsFromTheTextFieldsStillLoadAndWork() {
+    String restart = Recorded.API + "/bots/demo-bot/actions/restart";
+    soar.on("POST", restart, Recorded.keyedReply("action-restart"));
+    // An earlier form saved Parameters as text: empty, or a JSON object as text.
+    for (Object saved : new Object[] {"", "{}", "  ", null}) {
+      Map<String, Object> c = new HashMap<>(Map.of("action", "bot.restart", "bot", "demo-bot"));
+      if (saved != null) {
+        c.put("parameters", saved);
+      }
+      start(SoarIntegrationAction.class, c);
+      h.send("{}");
+      assertThat(h.next("out").payload()).as("saved " + saved).isEqualTo(Recorded.body("action-restart"));
+      h.close();
+      h = null;
+    }
+    assertThat(soar.requests("POST", restart)).hasSize(4);
+    assertThat(soar.requests("POST", restart).stream().map(s -> s.bodyBytes().length))
+        .containsOnly(0);
+  }
+
+  @Test
+  void aTypedOrTemplatedBotStillWorks() {
+    soar.on("POST", Recorded.API + "/bots/demo-bot/messages", Recorded.keyedReply("bot-message-send"));
+    start(SoarIntegrationBot.class, Map.of("bot", "{{payload.to}}", "sender", "demo-user", "text", "hi"));
+    h.send("{\"to\": \"demo-bot\"}");
+    assertThat(h.next("out").payload().path("seq").asLong()).isEqualTo(63);
+  }
+
+  /**
+   * A capability as a later SOAR might describe it: the recorded bot.restart with parameters in the
+   * query and the body, taken from the recorded descriptions of {@code wait} and {@code text}.
+   */
+  static String laterCapabilities() {
+    ObjectNode answer = ((ObjectNode) Recorded.body("capabilities")).deepCopy();
+    JsonNode all = answer.path("capabilities");
+    ObjectNode restart = (ObjectNode) LiveLists.capability(answer, "bot.restart");
+    ArrayNode params = (ArrayNode) restart.path("params");
+    params.add(LiveLists.capability(answer, "bot.message").path("params").get(4).deepCopy()); // wait
+    ObjectNode text = (ObjectNode) LiveLists.capability(answer, "bot.message").path("params").get(2).deepCopy();
+    text.put("required", false);
+    params.add(text); // text, in the body
+    assertThat(all.size()).isEqualTo(15);
+    return answer.toString();
+  }
+
+  @Test
+  void eachParameterGoesWhereSoarSays() throws Exception {
+    soar.close();
+    soar = new FakeSoar();
+    soar.on("GET", Recorded.API + "/capabilities", Reply.ok(laterCapabilities()));
+    String restart = Recorded.API + "/bots/demo-bot/actions/restart";
+    soar.on("POST", restart, Recorded.keyedReply("action-restart"));
+    start(
+        SoarIntegrationAction.class,
+        Map.of(
+            "action", "bot.restart",
+            "bot", "demo-bot",
+            "params", Map.of("wait", 5, "text", "for {{payload.who}}")));
+    SoarIntegrationBotTest.awaitLog(h, "capabilities enabled");
+    List<Param> ps = h.params("params");
+    assertThat(ps.stream().map(Param::name)).containsExactly("wait", "text");
+    h.send("{\"who\": \"demo-user\"}");
+    h.next("out");
+    FakeSoar.Seen post = soar.requests("POST", restart).getFirst();
+    assertThat(post.params()).isEqualTo(Map.of("wait", "5"));
+    assertThat(post.body().toString()).isEqualTo("{\"text\":\"for demo-user\"}");
+  }
+
+  @Test
+  void aLegacyTextParameterSoarDoesNotListIsLeftOutWithOneLogLine() {
+    // Saved before the form, when SOAR ignored body fields it did not know; the form cannot show
+    // the text to clear it, so it must not stop every message.
+    String restart = Recorded.API + "/bots/demo-bot/actions/restart";
+    soar.on("POST", restart, Recorded.keyedReply("action-restart"));
+    start(
+        SoarIntegrationAction.class,
+        Map.of("action", "bot.restart", "bot", "demo-bot", "parameters", "{\"note\": 1}"));
+    SoarIntegrationBotTest.awaitLog(h, "capabilities enabled");
+    h.send("{}");
+    h.send("{}");
+    assertThat(h.next("out").payload()).isEqualTo(Recorded.body("action-restart"));
+    assertThat(h.next("out").payload()).isEqualTo(Recorded.body("action-restart"));
+    assertThat(soar.requests("POST", restart)).hasSize(2);
+    assertThat(soar.requests("POST", restart).getFirst().bodyBytes()).isEmpty();
+    assertThat(h.log().stream().filter(l -> l.startsWith("Left out of every call: note")))
+        .hasSize(1);
+  }
+
+  @Test
+  void aFormParameterSoarDoesNotListIsStillRefusedThoughLegacyTextHasIt() {
+    String restart = Recorded.API + "/bots/demo-bot/actions/restart";
+    soar.on("POST", restart, Recorded.keyedReply("action-restart"));
+    start(
+        SoarIntegrationAction.class,
+        Map.of(
+            "action", "bot.restart", "bot", "demo-bot",
+            "parameters", "{\"force\": false}", "params", Map.of("force", true)));
+    SoarIntegrationBotTest.awaitLog(h, "capabilities enabled");
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .isEqualTo("The action bot.restart has no parameter force (SOAR lists none)");
+    assertThat(soar.requests("POST", restart)).isEmpty();
+  }
+
+  @Test
+  void aParameterSoarDoesNotListIsRefusedBeforeSending() {
+    String restart = Recorded.API + "/bots/demo-bot/actions/restart";
+    soar.on("POST", restart, Recorded.keyedReply("action-restart"));
+    start(
+        SoarIntegrationAction.class,
+        Map.of("action", "bot.restart", "bot", "demo-bot", "params", Map.of("force", true)));
+    SoarIntegrationBotTest.awaitLog(h, "capabilities enabled");
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .isEqualTo("The action bot.restart has no parameter force (SOAR lists none)");
+    assertThat(soar.requests("POST", restart)).isEmpty();
+  }
+}

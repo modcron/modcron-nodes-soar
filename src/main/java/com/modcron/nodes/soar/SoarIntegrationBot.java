@@ -89,10 +89,13 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
           String service,
       @Field(
               label = "Bot",
+              kind = FieldKind.SELECT,
               required = true,
+              optionsFrom = LiveLists.BOTS,
+              optionsDependOn = {"service"},
               help =
-                  "Type the bot's name as SOAR shows it, such as demo-support. May use {{path}}. (A"
-                      + " list of your server's bots to choose from comes in a later version.)",
+                  "The bot, chosen from the SOAR the service names (its team and state shown), or"
+                      + " typed as SOAR shows it. May use {{path}}.",
               templates = true)
           String bot,
       @Field(label = "Sender", required = true, help = Integration.SENDER_HELP, templates = true)
@@ -157,6 +160,12 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
               defaultValue = "\"payload\"",
               help = Help.RESULT_PATH)
           String resultPath) {}
+
+  @Override
+  public List<com.modcron.node.Choice> options(
+      String source, Config c, com.modcron.node.FormView form) throws NodeError {
+    return LiveLists.bots(form, c.service());
+  }
 
   @Override
   public void start(NodeHost<Config> host) {

@@ -268,15 +268,16 @@ final class Integration {
    * /capabilities}. The node log names SOAR's version and the count of enabled capabilities; a
    * capability the node needs that is switched off, a refused key, or SOAR out of reach raises the
    * node's alarm in words. Never throws: the node runs on, and each message says what went wrong.
+   * Returns SOAR's answer, or null when it could not be had.
    */
-  static void check(NodeHost<?> host, String serviceName, Set<String> needs) {
+  static JsonNode check(NodeHost<?> host, String serviceName, Set<String> needs) {
     SoarIntegrationService s;
     try {
       s = service(host, serviceName);
     } catch (NodeError e) {
       host.log().warn(e.getMessage());
       host.alarm(e.getMessage());
-      return;
+      return null;
     }
     try {
       JsonNode j = Shared.capabilities(host, s);
@@ -299,19 +300,22 @@ final class Integration {
       }
       if (off.isEmpty()) {
         host.clearAlarm();
-        return;
+        return j;
       }
       for (String o : off) {
         host.log().warn(switchedOff(o));
       }
       host.alarm(switchedOff(off.getFirst()));
+      return j;
     } catch (NodeError e) {
       String what = s.key().isBlank() ? e.getMessage() : e.getMessage().replace(s.key(), "*****");
       host.log().warn("Checking SOAR failed: " + what);
       host.alarm(what);
+      return null;
     } catch (com.modcron.node.Overloaded e) {
       // No working memory for the answer now: the check is only a check, the node runs on.
       host.log().warn("Checking SOAR was put off: " + e.getMessage());
+      return null;
     }
   }
 

@@ -35,10 +35,7 @@ class CapabilitiesTest {
   }
 
   @Test
-  void botAndGroupArePlainTextWithoutSuggestions() {
-    // No suggestions until the live lists: a recorded SOAR's demo names would mislead.
-    assertThat(Recorded.body("list-groups").path("groups").findValuesAsString("name"))
-        .contains("log-demo-deploys");
+  void botGroupActionAndParametersComeLiveFromTheService() {
     com.modcron.engine.Engine engine =
         com.modcron.engine.Engine.builder()
             .classPathNodeTypes(false)
@@ -48,10 +45,27 @@ class CapabilitiesTest {
     try {
       for (var t : engine.monitor().nodeTypes()) {
         for (var f : t.fields()) {
-          if (f.name().equals("bot") || f.name().equals("group")) {
-            assertThat(f.kind()).as(t.id() + "." + f.name()).isEqualTo("text");
-            assertThat(f.options()).as(t.id() + "." + f.name()).isEmpty();
-            assertThat(f.help()).as(t.id() + "." + f.name()).contains("as SOAR shows it");
+          String where = t.id() + "." + f.name();
+          switch (f.name()) {
+            case "bot", "group" -> {
+              assertThat(f.kind()).as(where).isEqualTo("select");
+              assertThat(f.optionsFrom()).as(where).isEqualTo(f.name() + "s");
+              assertThat(f.optionsDependOn()).as(where).containsExactly("service");
+              // No demo names to fall back on: a typed name when SOAR cannot be asked.
+              assertThat(f.options()).as(where).isEmpty();
+              assertThat(f.templates()).as(where).isTrue();
+            }
+            case "action" -> {
+              assertThat(f.kind()).as(where).isEqualTo("select");
+              assertThat(f.optionsFrom()).as(where).isEqualTo("actions");
+              assertThat(f.optionsDependOn()).as(where).containsExactly("service");
+            }
+            case "params" -> {
+              assertThat(f.kind()).as(where).isEqualTo("params");
+              assertThat(f.paramsFrom()).as(where).isEqualTo("action");
+              assertThat(f.optionsDependOn()).as(where).containsExactly("service", "action");
+            }
+            default -> {}
           }
         }
       }

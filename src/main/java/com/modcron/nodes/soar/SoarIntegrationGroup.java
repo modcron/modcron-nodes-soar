@@ -56,11 +56,13 @@ public class SoarIntegrationGroup implements ProcessNode<SoarIntegrationGroup.Co
           String service,
       @Field(
               label = "Group",
+              kind = FieldKind.SELECT,
               required = true,
+              optionsFrom = LiveLists.GROUPS,
+              optionsDependOn = {"service"},
               help =
-                  "Type the group's name as SOAR shows it, such as log-demo-deploys (log groups too; a"
-                      + " leading # is allowed). May use {{path}}. (A list of your server's groups"
-                      + " to choose from comes in a later version.)",
+                  "The group (chat, announce or log), chosen from the SOAR the service names, or"
+                      + " typed as SOAR shows it (a leading # is allowed). May use {{path}}.",
               templates = true)
           String group,
       @Field(label = "Sender", required = true, help = Integration.SENDER_HELP, templates = true)
@@ -92,6 +94,12 @@ public class SoarIntegrationGroup implements ProcessNode<SoarIntegrationGroup.Co
               defaultValue = "\"payload\"",
               help = Help.RESULT_PATH)
           String resultPath) {}
+
+  @Override
+  public List<com.modcron.node.Choice> options(
+      String source, Config c, com.modcron.node.FormView form) throws NodeError {
+    return LiveLists.groups(form, c.service());
+  }
 
   @Override
   public void start(NodeHost<Config> host) {

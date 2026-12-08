@@ -331,7 +331,9 @@ class SoarIntegrationGroupAndActionTest {
       engine.shutdown(java.time.Duration.ZERO);
     }
     var action = t.fields().stream().filter(f -> f.name().equals("action")).findFirst().get();
-    assertThat(action.kind()).as("suggestions, other ids allowed").isEqualTo("text");
+    // Live from SOAR (LiveListsTest); the static list is what the form shows when SOAR cannot be
+    // asked.
+    assertThat(action.kind()).isEqualTo("select");
     assertThat(action.options()).containsExactlyElementsOf(ids);
     for (JsonNode c : actions) {
       String d = c.path("description").asString();

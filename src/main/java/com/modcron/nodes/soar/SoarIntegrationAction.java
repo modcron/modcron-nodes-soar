@@ -57,6 +57,9 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
   static final String BOT_ACTIONS =
       "bot.start|bot.stop|bot.restart|bot.abort|bot.compact|bot.reset|bot.clear-queue";
 
+  /** Legacy text parameters: a value params never has, so their field is never shown. */
+  static final String LEGACY_HIDDEN = "(earlier text form)";
+
   /** An action id: a bot or instance action, such as bot.restart or instance.pause-all. */
   static final Pattern ID = Pattern.compile("(bot|instance)\\.([a-z0-9][a-z0-9-]*)");
 
@@ -70,8 +73,10 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
           String service,
       @Field(
               label = "Action",
-              kind = FieldKind.TEXT,
+              kind = FieldKind.SELECT,
               required = true,
+              optionsFrom = LiveLists.ACTIONS,
+              optionsDependOn = {"service"},
               options = {
                 "bot.start",
                 "bot.stop",
@@ -89,23 +94,43 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
                       + " the current turn (its work is lost). bot.compact: Compact the context."
                       + " bot.reset: Reset the context (a new session). bot.clear-queue: Clear the"
                       + " Pi queue. instance.pause-all: Pause all deliveries to bots."
-                      + " instance.resume-all: Resume all. These are suggestions: an action a"
-                      + " later SOAR adds can be typed in by its id.")
+                      + " instance.resume-all: Resume all. The list comes from the SOAR the service"
+                      + " names (only the actions switched on for this integration); an action a"
+                      + " later SOAR adds can also be typed in by its id.")
           String action,
       @Field(
               label = "Bot",
+              kind = FieldKind.SELECT,
+              optionsFrom = LiveLists.BOTS,
+              optionsDependOn = {"service"},
               showWhen = "action=" + BOT_ACTIONS,
               help =
-                  "For a bot action: type the bot's name as SOAR shows it. May use {{path}}. (A list of the"
-                      + " server's bots to choose from comes in a later version.)",
+                  "For a bot action: the bot, chosen from the SOAR the service names, or typed as"
+                      + " SOAR shows it. May use {{path}}.",
               templates = true)
           String bot,
       @Field(
               label = "Parameters",
-              kind = FieldKind.MULTILINE,
+              kind = FieldKind.PARAMS,
+              paramsFrom = LiveLists.ACTION,
+              optionsDependOn = {"service", "action"},
               help =
-                  "A JSON object of the action's parameters, sent as its body; empty sends none."
-                      + " SOAR's actions take none today. May use {{path}}.",
+                  "The action's parameters, as SOAR describes them for the chosen action: each"
+                      + " goes in the address, the query or the body, as SOAR says. SOAR's actions"
+                      + " take none today. Text values may use {{path}}.",
+              templates = true)
+          JsonNode params,
+      // Legacy text parameters, read beneath the form: the text field of the first integration
+      // release, kept under its saved name so its flows still load and work (a PARAMS field
+      // refuses text). Never shown (params is never LEGACY_HIDDEN). Remove it, with
+      // LEGACY_HIDDEN and the earlier-text part of parameters(...), once such flows are gone.
+      @Field(
+              label = "Parameters (earlier text form)",
+              kind = FieldKind.MULTILINE,
+              showWhen = "params=" + LEGACY_HIDDEN,
+              help =
+                  "Only in flows saved before the parameter form: a JSON object as text. The"
+                      + " Parameters form above takes its place; a value given there wins.",
               templates = true)
           String parameters,
       @Field(
@@ -115,14 +140,35 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
               help = Help.RESULT_PATH)
           String resultPath) {}
 
+  /** Whether the node has said that it leaves out legacy text parameters SOAR does not list. */
+  private final java.util.concurrent.atomic.AtomicBoolean droppedLogged =
+      new java.util.concurrent.atomic.AtomicBoolean();
+
+  /** The chosen action's capability as SOAR described it at start, or null. */
+  private volatile JsonNode capability;
+
+  @Override
+  public List<com.modcron.node.Choice> options(
+      String source, Config c, com.modcron.node.FormView form) throws NodeError {
+    return source.equals(LiveLists.BOTS)
+        ? LiveLists.bots(form, c.service())
+        : LiveLists.actions(form, c.service());
+  }
+
+  @Override
+  public List<com.modcron.node.Param> params(
+      String source, Config c, com.modcron.node.FormView form) throws NodeError {
+    return LiveLists.params(form, c.service(), c.action());
+  }
+
   @Override
   public void start(NodeHost<Config> host) {
     String action = host.config().action();
-    Set<String> needs =
-        action != null && ID.matcher(action.strip()).matches()
-            ? Set.of(action.strip())
-            : Set.of();
-    Integration.check(host, host.config().service(), needs);
+    boolean known = action != null && ID.matcher(action.strip()).matches();
+    Set<String> needs = known ? Set.of(action.strip()) : Set.of();
+    JsonNode answer = Integration.check(host, host.config().service(), needs);
+    JsonNode c = answer == null || !known ? null : LiveLists.capability(answer, action.strip());
+    capability = c != null && LiveLists.isAction(c) ? c : null;
   }
 
   @Override
@@ -134,14 +180,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       throw new NodeError(
           "Unknown action '" + action + "': an action is bot.<name> or instance.<name>");
     }
-    String path;
-    if (m.group(1).equals("bot")) {
-      String bot = Support.required(c.bot(), in, "bot for the action " + action);
-      path = "/bots/" + Integration.segment(bot) + "/actions/" + m.group(2);
-    } else {
-      path = "/instance/actions/" + m.group(2);
-    }
-    ObjectNode params = Support.jsonObject(c.parameters(), in, "Parameters");
+    Request req = request(action, m, c, in, host);
     SoarIntegrationService s = Integration.service(host, c.service());
     if (host.simulating()) {
       ObjectNode p = Support.F.objectNode();
@@ -149,17 +188,18 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       p.put("note", "Simulated: nothing was sent to SOAR; a real run would " + what(action) + ".");
       ObjectNode r = p.putObject("request");
       r.put("method", "POST");
-      r.put("path", Integration.shown(path, Map.of()));
-      if (params != null) {
-        r.set("body", params);
+      r.put("path", Integration.shown(req.path(), req.query()));
+      if (req.body() != null) {
+        r.set("body", req.body());
       }
       return Outputs.to("out", Support.write(in, c.resultPath(), p));
     }
     try (Integration.Prepaid answer = Integration.prepay(host, Integration.SEND_ANSWER_CAP);
         KitHttp http = Integration.client(host, s, KitHttp.DEFAULT_TIMEOUT, 5, answer)) {
-      KitRequest post = KitRequest.post(path);
-      if (params != null) {
-        post.json(params);
+      KitRequest post = KitRequest.post(req.path());
+      req.query().forEach(post::query);
+      if (req.body() != null) {
+        post.json(req.body());
       }
       JsonNode a = Integration.post(http, post);
       host.clearAlarm();
@@ -170,6 +210,127 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       Integration.alarmFor(host, e);
       throw SoarIntegrationBot.scrub(e, s.key());
     }
+  }
+
+  /** What is sent: the path under the integration API, the query and the body (or null). */
+  record Request(String path, Map<String, String> query, ObjectNode body) {}
+
+  /**
+   * The request for an action. With the capability SOAR described at start, its path, each
+   * parameter where SOAR says ({@code in}: path, query or body), and a body only if a parameter goes
+   * there; without one (SOAR could not be asked), the path by SOAR's rule for actions ({@code
+   * bot.<name>}: {@code /bots/{bot}/actions/<name>}, {@code instance.<name>}: {@code
+   * /instance/actions/<name>}) and every parameter in the body. Text values are rendered with
+   * {{path}}; a value in the address is encoded as one piece.
+   */
+  Request request(
+      String action, java.util.regex.Matcher m, Config c, Message in, NodeHost<?> host)
+      throws NodeError {
+    ObjectNode given = parameters(c.parameters(), c.params(), in);
+    ObjectNode legacy = Support.jsonObject(c.parameters(), in, "Parameters");
+    java.util.Set<String> fromLegacy = new java.util.HashSet<>();
+    if (legacy != null) {
+      for (var e : legacy.properties()) {
+        if (c.params() == null || !c.params().has(e.getKey())) {
+          fromLegacy.add(e.getKey());
+        }
+      }
+    }
+    boolean botAction = m.group(1).equals("bot");
+    String bot = botAction ? Support.required(c.bot(), in, "bot for the action " + action) : null;
+    JsonNode cap = capability;
+    if (cap == null || !action.equals(cap.path("id").asString(""))) {
+      String path =
+          botAction
+              ? "/bots/" + Integration.segment(bot) + "/actions/" + m.group(2)
+              : "/instance/actions/" + m.group(2);
+      return new Request(path, Map.of(), given.isEmpty() ? null : given);
+    }
+    String path = cap.path("path").asString();
+    if (bot != null) {
+      path = path.replace("{bot}", Integration.segment(bot));
+    }
+    Map<String, String> query = new java.util.LinkedHashMap<>();
+    ObjectNode body = null;
+    java.util.Set<String> placed = new java.util.HashSet<>();
+    for (JsonNode p : cap.path("params")) {
+      String name = p.path("name").asString("");
+      if (LiveLists.covered(p)) {
+        continue;
+      }
+      JsonNode v = given.get(name);
+      placed.add(name);
+      if (v == null || v.isNull()) {
+        if (p.path("required").asBoolean(false)) {
+          throw new NodeError("The action " + action + " needs the parameter " + name);
+        }
+        continue;
+      }
+      switch (p.path("in").asString("body")) {
+        case "path" -> path = path.replace("{" + name + "}", Integration.segment(text(v)));
+        case "query" -> query.put(name, text(v));
+        default -> {
+          if (body == null) {
+            body = Support.F.objectNode();
+          }
+          body.set(name, v);
+        }
+      }
+    }
+    List<String> dropped = new ArrayList<>();
+    for (var e : given.properties()) {
+      if (!placed.contains(e.getKey()) && fromLegacy.contains(e.getKey())) {
+        // Legacy text parameters can no longer be seen or cleared in the form, and SOAR ignored
+        // fields it did not know when they were saved: such a key is left out, not refused.
+        dropped.add(e.getKey());
+      } else if (!placed.contains(e.getKey())) {
+        throw new NodeError(
+            "The action " + action + " has no parameter " + e.getKey() + " (SOAR lists "
+                + (placed.isEmpty() ? "none" : String.join(", ", placed)) + ")");
+      }
+    }
+    if (path.contains("{")) {
+      throw new NodeError("The action " + action + " is missing a value for its address: " + path);
+    }
+    if (!dropped.isEmpty() && droppedLogged.compareAndSet(false, true)) {
+      host.log()
+          .warn(
+              "Left out of every call: "
+                  + String.join(", ", dropped)
+                  + " from the parameters saved as text before the parameter form, as SOAR lists"
+                  + " no such parameter for "
+                  + action
+                  + ". Set the parameters in the form, and they replace the saved text.");
+    }
+    return new Request(path, query, body);
+  }
+
+  /** A parameter's value as text, for the address or the query. */
+  private static String text(JsonNode v) {
+    return v.isString() ? v.asString() : v.toString();
+  }
+
+  /**
+   * The parameters given: the legacy text parameters, read beneath the form (a JSON object as
+   * text; empty is none), then the form's, which win; {{path}} rendered in text values.
+   */
+  static ObjectNode parameters(String earlier, JsonNode form, Message in) throws NodeError {
+    ObjectNode out = Support.F.objectNode();
+    ObjectNode old = Support.jsonObject(earlier, in, "Parameters");
+    if (old != null) {
+      out.setAll(old);
+    }
+    if (form != null && !form.isNull() && !form.isMissingNode()) {
+      if (!form.isObject()) {
+        throw new NodeError("Parameters must be a JSON object");
+      }
+      for (var e : form.properties()) {
+        JsonNode x = e.getValue();
+        out.set(
+            e.getKey(), x.isString() ? Support.F.stringNode(Support.render(x.asString(), in)) : x);
+      }
+    }
+    return out;
   }
 
   /** The action in words, for a preview: its title as SOAR names it, else its id. */
