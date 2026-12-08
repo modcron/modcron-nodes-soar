@@ -89,6 +89,7 @@ final class Recorded {
 
   /** A stand-in SOAR whose {@code GET /capabilities} answers this fixture. */
   static FakeSoar standIn(String capabilities) throws IOException {
+    Integration.Shared.forget(); // a new stand-in may reuse a port an earlier test's had
     FakeSoar soar = new FakeSoar();
     soar.on("GET", API + "/capabilities", keyedReply(capabilities));
     return soar;

@@ -206,9 +206,8 @@ final class Integration {
       host.alarm(e.getMessage());
       return;
     }
-    try (KitHttp c = client(host, s, CHECK_TIMEOUT, 1);
-        KitAnswer a = c.send(KitRequest.get("/capabilities"))) {
-      JsonNode j = a.json();
+    try {
+      JsonNode j = Shared.capabilities(host, s);
       Set<String> enabled = new LinkedHashSet<>();
       for (JsonNode cap : j.path("capabilities")) {
         enabled.add(cap.path("id").asString(""));
@@ -241,6 +240,99 @@ final class Integration {
     } catch (com.modcron.node.Overloaded e) {
       // No working memory for the answer now: the check is only a check, the node runs on.
       host.log().warn("Checking SOAR was put off: " + e.getMessage());
+    }
+  }
+
+  /**
+   * The answer to {@code GET /capabilities} shared by every node using the same service (the same
+   * SOAR address and key): when a deploy starts many SOAR nodes at once, one asks and the others
+   * wait for its answer. An answer is kept for {@link #FOR}, a failure for {@link #FAILED_FOR} (so a
+   * key fixed in SOAR counts at the next deploy). Keyed by the address and a hash of the key, never
+   * the key itself.
+   */
+  static final class Shared {
+    private Shared() {}
+
+    static final long FOR = Duration.ofSeconds(60).toNanos();
+    static final long FAILED_FOR = Duration.ofSeconds(5).toNanos();
+
+    /** An outcome: SOAR's answer, or the failure in words; when it was had. */
+    private record Outcome(JsonNode answer, NodeError failure, long at) {
+      boolean fresh(long now) {
+        return now - at < (failure == null ? FOR : FAILED_FOR);
+      }
+    }
+
+    private static final Map<String, Outcome> KEPT = new java.util.HashMap<>();
+    private static final Map<String, Object> LOCKS = new java.util.HashMap<>();
+
+    /** Tests only: forgets every kept answer. */
+    static void forget() {
+      synchronized (KEPT) {
+        KEPT.clear();
+      }
+    }
+
+    /** A random secret of this process, for the HMAC the kept answers are keyed by. */
+    private static final byte[] SALT = new byte[32];
+
+    static {
+      new java.security.SecureRandom().nextBytes(SALT);
+    }
+
+    /**
+     * What a kept answer is keyed by: the base address and an HMAC-SHA256 of the key under {@link
+     * #SALT}, never the key, nor a plain hash of it that could be guessed if it were ever seen.
+     */
+    static String keyOf(SoarIntegrationService s) {
+      try {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(SALT, "HmacSHA256"));
+        byte[] h = mac.doFinal(s.key().strip().getBytes(StandardCharsets.UTF_8));
+        return base(s.url()) + " " + java.util.HexFormat.of().formatHex(h);
+      } catch (java.security.GeneralSecurityException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    static JsonNode capabilities(NodeHost<?> host, SoarIntegrationService s) throws NodeError {
+      String key = keyOf(s);
+      Object lock;
+      synchronized (KEPT) {
+        Outcome o = KEPT.get(key);
+        if (o != null && o.fresh(System.nanoTime())) {
+          return unwrap(o);
+        }
+        KEPT.values().removeIf(x -> !x.fresh(System.nanoTime()));
+        lock = LOCKS.computeIfAbsent(key, k -> new Object());
+      }
+      synchronized (lock) {
+        synchronized (KEPT) {
+          Outcome o = KEPT.get(key); // another node may have asked meanwhile
+          if (o != null && o.fresh(System.nanoTime())) {
+            return unwrap(o);
+          }
+        }
+        Outcome o;
+        try (KitHttp c = client(host, s, CHECK_TIMEOUT, 1);
+            KitAnswer a = c.send(KitRequest.get("/capabilities"))) {
+          o = new Outcome(a.json(), null, System.nanoTime());
+        } catch (NodeError e) {
+          o = new Outcome(null, e, System.nanoTime());
+        }
+        synchronized (KEPT) {
+          KEPT.put(key, o);
+          LOCKS.remove(key);
+        }
+        return unwrap(o);
+      }
+    }
+
+    private static JsonNode unwrap(Outcome o) throws NodeError {
+      if (o.failure() != null) {
+        throw o.failure();
+      }
+      return o.answer();
     }
   }
 
