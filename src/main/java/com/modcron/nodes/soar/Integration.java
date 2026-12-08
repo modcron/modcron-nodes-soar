@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.kit.CallFailed;
 import com.modcron.kit.KitAnswer;
 import com.modcron.kit.KitHttp;
@@ -162,7 +163,7 @@ final class Integration {
           .errorWords(Integration::words)
           .build();
     } catch (IllegalArgumentException e) {
-      throw new NodeError("The SOAR address is not usable: " + e.getMessage());
+      throw new NodeError("The SOAR address is not usable: " + Why.of(e));
     }
   }
 
@@ -253,7 +254,7 @@ final class Integration {
     try {
       s = service(host, serviceName);
     } catch (NodeError e) {
-      host.log().warn(e.getMessage());
+      host.log().warn(Why.of(e));
       host.alarm(e.getMessage());
       return null;
     }
@@ -292,7 +293,7 @@ final class Integration {
       return null;
     } catch (com.modcron.node.Overloaded e) {
       // No working memory for the answer now: the check is only a check, the node runs on.
-      host.log().warn("Checking SOAR was put off: " + e.getMessage());
+      host.log().warn("Checking SOAR was put off: " + Why.of(e));
       return null;
     }
   }
@@ -613,7 +614,7 @@ final class Integration {
       return new Prepaid(host.memory().reserve(bytes, Duration.ofSeconds(30)), answerCap);
     } catch (com.modcron.node.Overloaded e) {
       throw new NodeError(
-          "Not sent: the server is short of working memory for SOAR's answer now: " + e.getMessage());
+          "Not sent: the server is short of working memory for SOAR's answer now: " + Why.of(e));
     }
   }
 
@@ -700,7 +701,7 @@ final class Integration {
     } catch (com.modcron.node.Overloaded e) {
       throw new NodeError(
           "SOAR's answer could not be read, as the server is short of memory: "
-              + e.getMessage()
+              + Why.of(e)
               + KitHttp.NOT_REPEATED);
     }
     if (bytes.length == 0) {

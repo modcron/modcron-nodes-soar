@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.kit.KitAnswer;
 import com.modcron.kit.KitHttp;
 import com.modcron.kit.KitRequest;
@@ -238,7 +239,7 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
                     + " (seq "
                     + seq
                     + "), but waiting for its reply failed: "
-                    + e.getMessage());
+                    + Why.of(e));
           }
           timedOut = w.timedOut();
           turnEnded = w.turnEnded();

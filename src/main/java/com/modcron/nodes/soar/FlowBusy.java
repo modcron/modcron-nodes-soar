@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.node.HttpReply;
 import com.modcron.node.Logger;
 import com.modcron.node.Overloaded;
@@ -57,7 +58,7 @@ final class FlowBusy {
       }
       line =
           "A message was refused, the flow is backed up: "
-              + e.getMessage()
+              + Why.of(e)
               + (unlogged == 0 ? "" : " (" + unlogged + " more refused since the last line)");
       logged = true;
       lastLogged = now;

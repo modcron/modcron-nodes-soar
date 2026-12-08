@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.node.Attachment;
 import com.modcron.node.Context;
 import com.modcron.node.ContextFull;
@@ -574,7 +575,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
           "Context is full: the place read up to in the conversation could not be saved. The"
               + " message is handled all the same; the next send reads the conversation further"
               + " back first. Free room in the context or raise modcron.context.memory. "
-              + e.getMessage();
+              + Why.of(e);
       host.log().warn(text);
       host.alarm(text);
     }
@@ -610,7 +611,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
                 SoarClient.MAX_ANSWER_BYTES);
       } catch (SoarClient.Unsent e) {
         if (last) {
-          throw new NodeError(e.getMessage() + "; the message was not sent");
+          throw new NodeError(Why.of(e) + "; the message was not sent");
         }
         s.pause(SoarClient.waitMillis(null, attempt));
         continue;
@@ -620,7 +621,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
           return new Posted(null, found);
         }
         if (last) {
-          throw new NodeError(e.getMessage() + "; SOAR did not store the message");
+          throw new NodeError(Why.of(e) + "; SOAR did not store the message");
         }
         s.pause(SoarClient.waitMillis(null, attempt));
         continue;
@@ -663,7 +664,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
     try {
       after = page(s, key, new long[] {before});
     } catch (SoarException | NodeError e) {
-      String what = e instanceof SoarException se ? se.describe() : e.getMessage();
+      String what = e instanceof SoarException se ? se.describe() : Why.of(e);
       throw new NodeError(
           "The answer to sending was lost ("
               + why

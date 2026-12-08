@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.node.DraftView;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
@@ -34,7 +35,7 @@ final class Support {
     try {
       return Path.render(template, in).strip();
     } catch (IllegalArgumentException e) {
-      throw new NodeError("Bad path in a field: " + e.getMessage(), e);
+      throw new NodeError("Bad path in a field: " + Why.of(e), e);
     }
   }
 
@@ -46,7 +47,7 @@ final class Support {
     try {
       return Path.render(template, in);
     } catch (IllegalArgumentException e) {
-      throw new NodeError("Bad path in a field: " + e.getMessage(), e);
+      throw new NodeError("Bad path in a field: " + Why.of(e), e);
     }
   }
 
@@ -75,7 +76,7 @@ final class Support {
         // Not the exception as cause: its message repeats the rendered path.
         throw new NodeError("The path must start with a single / and be on the SOAR server");
       }
-      throw new NodeError("Bad path: " + e.getMessage(), e);
+      throw new NodeError("Bad path: " + Why.of(e), e);
     }
   }
 
@@ -89,7 +90,7 @@ final class Support {
     try {
       return Path.parse(blank(resultPath) ? "payload" : resultPath).write(in, result);
     } catch (IllegalArgumentException e) {
-      throw new NodeError("Cannot write the result: " + e.getMessage(), e);
+      throw new NodeError("Cannot write the result: " + Why.of(e), e);
     }
   }
 

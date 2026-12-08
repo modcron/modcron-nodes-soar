@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.node.Context;
 import com.modcron.node.ContextFull;
 import com.modcron.node.DraftView;
@@ -196,7 +197,7 @@ public class SoarBotIn implements TriggerNode<SoarBotIn.Config> {
         "Replay memory not stored: context is full. Posts are sent on all the same, but a post"
             + " SOAR sends again may be sent on twice until room is freed in the context (or"
             + " modcron.context.memory is raised). "
-            + e.getMessage();
+            + Why.of(e);
     try {
       host.alarm(text);
     } catch (TriggerDisabled stale) {

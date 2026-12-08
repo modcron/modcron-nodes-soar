@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.node.AlreadyBeingTriggered;
 import com.modcron.node.ContextFull;
 import com.modcron.node.NodeError;
@@ -234,7 +235,7 @@ final class SoarPoller {
       }
     } catch (NodeError e) {
       if (!stopped) { // a wait ended by stop ends the call too: not a failure of the trigger
-        failedUnlessStale(e.getMessage(), e, began);
+        failedUnlessStale(Why.of(e), e, began);
       }
     } catch (ContextFull e) {
       if (!stopped) {
@@ -262,7 +263,7 @@ final class SoarPoller {
     return "Context is full: the trigger's place could not be saved; it stays where it was, and"
         + " the next poll tries again (events already sent are not sent again while the node"
         + " runs). Free room in the context or raise modcron.context.memory. "
-        + e.getMessage();
+        + Why.of(e);
   }
 
   /** The alarm, unless the listener went stale meanwhile (its host then refuses). */

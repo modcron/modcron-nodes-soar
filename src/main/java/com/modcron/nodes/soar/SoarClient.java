@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.node.NodeError;
 import java.io.IOException;
 import java.net.URI;
@@ -138,7 +139,7 @@ final class SoarClient {
         if (more && retryInTime(deadline, waitMillis(null, attempt))) {
           continue;
         }
-        throw new NodeError(e.getMessage() + givenUp(more));
+        throw new NodeError(Why.of(e) + givenUp(more));
       } catch (Lost e) {
         // The call may have been acted on: only one that is safe to repeat is sent again.
         boolean more = idempotent(method) && attempt < maxTries;
@@ -146,7 +147,7 @@ final class SoarClient {
           mayHaveHappened = true;
           continue;
         }
-        throw new NodeError(e.getMessage() + unknown(method) + givenUp(more));
+        throw new NodeError(Why.of(e) + unknown(method) + givenUp(more));
       }
       int status = r.status();
       if (status >= 200 && status < 300) {

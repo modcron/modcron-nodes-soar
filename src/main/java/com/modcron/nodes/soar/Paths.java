@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import java.util.List;
@@ -18,7 +19,7 @@ final class Paths {
     try {
       Path.parse(text);
     } catch (IllegalArgumentException e) {
-      problems.add(Problem.error(field, e.getMessage()));
+      problems.add(Problem.error(field, Why.of(e)));
     }
   }
 
@@ -28,7 +29,7 @@ final class Paths {
       try {
         Path.parse(p);
       } catch (IllegalArgumentException e) {
-        problems.add(Problem.error(field, "Invalid path in {{" + p + "}}: " + e.getMessage()));
+        problems.add(Problem.error(field, "Invalid path in {{" + p + "}}: " + Why.of(e)));
       }
     }
   }

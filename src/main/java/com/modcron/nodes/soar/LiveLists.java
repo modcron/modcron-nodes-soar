@@ -1,5 +1,6 @@
 package com.modcron.nodes.soar;
 
+import com.modcron.kit.Why;
 import com.modcron.kit.KitAnswer;
 import com.modcron.kit.KitHttp;
 import com.modcron.kit.KitRequest;
@@ -58,7 +59,7 @@ final class LiveLists {
               .errorWords(Integration::words)
               .build();
     } catch (IllegalArgumentException e) {
-      throw new NodeError("The SOAR address is not usable: " + e.getMessage());
+      throw new NodeError("The SOAR address is not usable: " + Why.of(e));
     }
     try (http;
         KitAnswer a = http.send(KitRequest.get(path))) {
