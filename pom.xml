@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.modcron</groupId>
   <artifactId>modcron-nodes-soar</artifactId>
-  <version>0.5.1</version>
+  <version>0.5.2-SNAPSHOT</version>
   <name>Modcron SOAR nodes</name>
   <description>SOAR nodes (a SOAR server over HTTP) as a Modcron plugin jar.</description>
   <url>https://github.com/modcron/modcron-nodes-soar</url>
