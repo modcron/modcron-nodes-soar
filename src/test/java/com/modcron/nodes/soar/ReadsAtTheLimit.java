@@ -21,7 +21,9 @@ import tools.jackson.databind.node.ObjectNode;
  * answered with a file of 19 MiB (just under SOAR's 20 MB), written a chunk at a time. The
  * stand-in SOAR holds the reads until all have arrived, so they are read at once.
  *
- * <p>Arguments: {@code <list|file> <nodes, comma-separated> <must deliver: true|false>}. Prints
+ * {@code file-over}: a file of 21 MiB, over SOAR's 20 MB, which must be refused in words.
+ *
+ * <p>Arguments: {@code <list|file|file-over> <nodes, comma-separated> <must deliver: true|false>}. Prints
  * what arrived; exits 0 when every node ended in a result or a refusal in words, and (with must
  * deliver) every read was a whole result; 1 otherwise. Running out of memory ends the JVM.
  */
@@ -49,13 +51,14 @@ public final class ReadsAtTheLimit {
   }
 
   public static void main(String[] args) throws Exception {
-    boolean file = args[0].equals("file");
+    boolean over = args[0].equals("file-over");
+    boolean file = args[0].startsWith("file");
     List<String> nodes = List.of(args[1].split(","));
     boolean mustDeliver = Boolean.parseBoolean(args[2]);
     byte[] capabilities = Recorded.bytes("capabilities.json");
     // The file is written a chunk at a time, never held whole: the stand-in shares the heap.
     byte[] list = file ? null : bigList();
-    long length = file ? (long) FILE_MIB << 20 : list.length;
+    long length = over ? Integration.MAX_FILE + (1 << 20) : file ? (long) FILE_MIB << 20 : list.length;
     System.out.println(
         "Heap: " + (Runtime.getRuntime().maxMemory() >> 20) + " MB; " + nodes.size() + " x "
             + length + " bytes (" + args[0] + ")");
@@ -144,6 +147,9 @@ public final class ReadsAtTheLimit {
         }
       }
       ok = arrived && results + words == nodes.size();
+      if (over) {
+        ok &= words == nodes.size(); // over SOAR's 20 MB: refused in words, never kept
+      }
       if (mustDeliver) {
         ok &= results == nodes.size();
       }

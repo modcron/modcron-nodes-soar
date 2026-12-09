@@ -71,6 +71,11 @@ class LimitTest {
     reads("file", "a,b", "false");
   }
 
+  @Test
+  void aFileReadOverSoarsLimitOnA128MbHeapIsRefusedInWords() throws Exception {
+    reads("file-over", "a", "false");
+  }
+
   static void reads(String... args) throws Exception {
     SmallHeap.Result r = SmallHeap.run(ReadsAtTheLimit.class, args);
     System.out.println(r.output());

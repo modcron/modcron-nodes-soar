@@ -48,8 +48,10 @@ import tools.jackson.databind.node.ObjectNode;
             + " these with more help). The reads: instance.list-bots (List bots: every bot with"
             + " its team, host, state and whether it is busy), instance.list-groups (List groups:"
             + " every group with its mode and members), bot.messages (Read a bot conversation:"
-            + " the messages of a sender's conversation with a bot) and instance.file (Download a"
-            + " file: the file comes as an attachment of the message). A capability a later SOAR"
+            + " the messages of a sender's conversation with a bot; with a wait SOAR holds it up to"
+            + " 120 s, and the node waits 30 s longer) and instance.file (Download a"
+            + " file: the file comes as an attachment of the message, up to SOAR's 20 MB; a larger"
+            + " one is refused in words). A capability a later SOAR"
             + " adds can be typed in by its id; one that SOAR does not list for this integration"
             + " is refused, by name. Writes SOAR's answer, such as {ok, action, bot, state},"
             + " {ok, action, paused} or {ok, bots}, to the result path. A read may be asked again"
@@ -145,7 +147,9 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
               help =
                   "Its parameters, as SOAR describes them for the chosen action or read: each goes"
                       + " in the address, the query or the body, as SOAR says (a read has no body:"
-                      + " in the query). Text values may use {{path}}.",
+                      + " in the query). Text values may use {{path}}. A wait (as in bot.messages"
+                      + " and bot.message) lets SOAR hold the call up to 120 s for the bot: the"
+                      + " node then waits SOAR's hold plus 30 s for the answer (else 30 s).",
               templates = true)
           JsonNode params,
       // Legacy text parameters, read beneath the form: the text field of the first integration
@@ -287,6 +291,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       ObjectNode r = p.putObject("request");
       r.put("method", req.method());
       r.put("path", Integration.shown(req.path(), req.query()));
+      r.put("timeoutSeconds", req.timeout().toSeconds());
       if (req.body() != null) {
         r.set("body", req.body());
       }
@@ -349,6 +354,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
           p.put("file", name);
           p.put("mimeType", type.isEmpty() ? null : type);
           p.put("size", a.size());
+          // Over SOAR's 20 MB file limit the kit refuses it in words before keeping it.
           return Outputs.to("out", Support.write(a.attachTo(in, name), c.resultPath(), p));
         }
         JsonNode j = Integration.json(a);

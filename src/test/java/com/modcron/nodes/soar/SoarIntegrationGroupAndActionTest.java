@@ -382,6 +382,73 @@ class SoarIntegrationGroupAndActionTest {
   }
 
   @Test
+  void aFileOverSoarsLimitIsRefusedInWords() {
+    byte[] big = new byte[(int) Integration.MAX_FILE + 1];
+    soar.on(
+        "GET",
+        Recorded.API + "/files/f13",
+        new Reply(200, big, Map.of("Content-Type", "application/octet-stream")));
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "instance.file");
+    c.put("params", Map.of("fileId", "f13"));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .startsWith("The answer from SOAR is larger than ")
+        .contains("as an attachment");
+  }
+
+  @Test
+  void aWaitingConversationReadWaitsLongerThanSoarHoldsIt() {
+    // The recorded follow-up read with wait=5; the stand-in holds it 2 s, as SOAR holds a wait.
+    String path = Recorded.API + "/bots/demo-bot/messages";
+    soar.on(
+        "GET",
+        path,
+        r -> {
+          try {
+            Thread.sleep(2000);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          return Recorded.reply("bot-messages-wait-turn-ended");
+        });
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "bot.messages");
+    c.put("bot", "demo-bot");
+    c.put("params", Map.of("sender", "demo-user", "after", 63, "wait", 5));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    JsonNode out = h.next("out").payload();
+    assertThat(out).isEqualTo(Recorded.body("bot-messages-wait-turn-ended"));
+    assertThat(out.path("turnEnded").asBoolean()).isTrue();
+    assertThat(soar.requests("GET", path)).hasSize(1);
+    assertThat(soar.requests("GET", path).getFirst().params())
+        .containsEntry("wait", "5")
+        .containsEntry("sender", "demo-user")
+        .containsEntry("after", "63");
+  }
+
+  @Test
+  void theTimeLimitIsSoarsHoldPlus30Seconds() {
+    for (int wait : new int[] {120, 300, 5, 0}) {
+      Map<String, Object> c = new HashMap<>();
+      c.put("action", "bot.messages");
+      c.put("bot", "demo-bot");
+      c.put("params", Map.of("sender", "demo-user", "wait", wait));
+      start(SoarIntegrationAction.class, c, true);
+      h.send("{}");
+      JsonNode r = h.next("out").payload().path("request");
+      long expected = wait == 0 ? 30 : Math.min(wait, 120) + 30;
+      assertThat(r.path("timeoutSeconds").asLong()).as("wait " + wait).isEqualTo(expected);
+      assertThat(r.path("method").asString()).isEqualTo("GET");
+      h.close();
+      h = null;
+    }
+    assertThat(soar.requests(".*", Recorded.API + "/bots/.*")).isEmpty();
+  }
+
+  @Test
   void aReadWithoutItsRequiredParameterIsRefusedBeforeSending() {
     start(SoarIntegrationAction.class, Map.of("action", "instance.file"), false);
     h.send("{}");
