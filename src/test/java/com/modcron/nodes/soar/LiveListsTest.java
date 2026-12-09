@@ -229,8 +229,80 @@ class LiveListsTest {
     String wrong = "mck_ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
     start(SoarIntegrationBot.class, Map.of("bot", "demo-bot", "sender", "demo-user", "text", "hi"), wrong);
     assertThatThrownBy(() -> h.options("bot"))
-        .hasMessage(Integration.KEY_REFUSED)
+        .hasMessage(Integration.KEY_REFUSED + ".")
         .satisfies(e -> assertThat(e.getMessage()).doesNotContain(wrong));
+  }
+
+  /** A form's view with this service (null: none of that name), as the server gives it. */
+  static com.modcron.node.FormView formWith(SoarIntegrationService s) {
+    return new com.modcron.node.FormView() {
+      @Override
+      public <S extends Record> S service(String name, Class<S> type) {
+        return s == null ? null : type.cast(s);
+      }
+
+      @Override
+      public java.net.http.HttpClient.Builder httpClient() {
+        return java.net.http.HttpClient.newBuilder();
+      }
+
+      @Override
+      public java.net.http.HttpClient.Builder httpClient(com.modcron.node.TlsTrust trust) {
+        return java.net.http.HttpClient.newBuilder();
+      }
+
+      @Override
+      public String accessToken(String serviceName) {
+        return null;
+      }
+
+      @Override
+      public java.time.Instant now() {
+        return java.time.Instant.now();
+      }
+
+      @Override
+      public java.time.ZoneId timeZone() {
+        return java.time.ZoneOffset.UTC;
+      }
+    };
+  }
+
+  @Test
+  void aServiceThatCannotBeHadIsSaidAsWhatToDoNotAsAMissingKey() {
+    // Not saved, or a server service not shared with namespaces: the server gives none.
+    assertThatThrownBy(() -> LiveLists.actions(formWith(null), "not-saved"))
+        .hasMessage(LiveLists.NO_SERVICE);
+    assertThatThrownBy(
+            () -> LiveLists.actions(formWith(new SoarIntegrationService(soar.base(), "")), "soar"))
+        .hasMessage(LiveLists.NO_KEY);
+    assertThatThrownBy(() -> LiveLists.actions(formWith(null), " "))
+        .hasMessage("Choose a SOAR integration service first.");
+    assertThat(soar.seen).as("nothing asked of SOAR").isEmpty();
+  }
+
+  @Test
+  void anAddressThatIsNotSoarSaysToCheckTheAddress() throws Exception {
+    // Another server on the address: its own 404, not SOAR's {ok:false, error} words.
+    soar.close();
+    soar = new FakeSoar();
+    soar.on(
+        "GET",
+        Recorded.API + "/capabilities",
+        Reply.json(404, "{\"error\":{\"code\":\"not-found\",\"message\":\"No such call\"}}"));
+    start(SoarIntegrationAction.class, Map.of("action", "instance.pause-all"));
+    assertThatThrownBy(() -> h.options("action"))
+        .hasMessage(
+            "The SOAR address answered 404 for /api/integrations/v1/capabilities: it is not a SOAR"
+                + " with the integration API (1.1 or later). Check the SOAR address in the"
+                + " service: the address only, without a path.");
+  }
+
+  @Test
+  void everyWordOfTheFormIsAWholeSentence() {
+    assertThat(LiveLists.sentence("SOAR answered 404: no such bot")).isEqualTo("SOAR answered 404: no such bot.");
+    assertThat(LiveLists.sentence("Done.")).isEqualTo("Done.");
+    assertThat(LiveLists.sentence(null)).isEmpty();
   }
 
   @Test

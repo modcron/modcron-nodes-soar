@@ -39,12 +39,20 @@ final class LiveLists {
   /** One GET of the integration API for a form; SOAR's JSON answer. */
   static JsonNode get(FormView form, String serviceName, String path) throws NodeError {
     if (Support.blank(serviceName)) {
-      throw new NodeError("Choose a SOAR integration service first");
+      throw new NodeError("Choose a SOAR integration service first.");
     }
     SoarIntegrationService s = form.service(serviceName.strip(), SoarIntegrationService.class);
-    if (s == null || Support.blank(s.url()) || Support.blank(s.key())) {
+    // Never the service's name: the server blanks config text echoed in a form's words.
+    if (s == null) {
+      throw new NodeError(NO_SERVICE);
+    }
+    if (Support.blank(s.url())) {
       throw new NodeError(
-          "The service " + serviceName.strip() + " has no SOAR address or integration key");
+          "The chosen service has no SOAR address yet: set it under Services, then fetch the"
+              + " choices again.");
+    }
+    if (Support.blank(s.key())) {
+      throw new NodeError(NO_KEY);
     }
     String key = s.key().strip();
     KitHttp http;
@@ -65,7 +73,39 @@ final class LiveLists {
     try (http;
         KitAnswer a = http.send(KitRequest.get(path))) {
       return Integration.json(a);
+    } catch (com.modcron.kit.CallFailed f) {
+      if (f.status() == 404 && Integration.words(404, f.answer()) == null) {
+        // Not SOAR's own 404 (which says what is missing): no integration API at this address.
+        throw new NodeError(
+            "The SOAR address answered 404 for " + Integration.API + path
+                + ": it is not a SOAR with the integration API (1.1 or later). Check the SOAR"
+                + " address in the service: the address only, without a path.");
+      }
+      throw new NodeError(sentence(f.getMessage()));
+    } catch (NodeError e) {
+      throw new NodeError(sentence(e.getMessage()));
     }
+  }
+
+  /** What the form says when the chosen service cannot be had. */
+  static final String NO_SERVICE =
+      "There is no SOAR integration service of this name for this node: add one under Services"
+          + " (in this namespace, or a server service shared with namespaces), then choose it."
+          + " It need not be deployed first.";
+
+  /** What the form says when the chosen service has no key yet. */
+  static final String NO_KEY =
+      "The chosen service has no integration key yet: paste the key from SOAR → Settings →"
+          + " Modcron in the service under Services (it counts at once, before any deploy), then"
+          + " fetch the choices again.";
+
+  /**
+   * Words as a whole sentence, as the form shows them as they are (followed by its own words): a
+   * full stop added when they end without one.
+   */
+  static String sentence(String words) {
+    String w = words == null ? "" : words.strip();
+    return w.isEmpty() || w.endsWith(".") || w.endsWith("!") || w.endsWith("?") ? w : w + ".";
   }
 
   /** The bots, by name, with team and state under each. */
@@ -182,7 +222,7 @@ final class LiveLists {
       // Not the id itself: the server blanks config text echoed in a form's words.
       throw new NodeError(
           "SOAR does not offer this capability to this integration: it is switched off in SOAR →"
-              + " Settings → Modcron, or this SOAR does not have it");
+              + " Settings → Modcron, or this SOAR does not have it.");
     }
     List<Param> out = new ArrayList<>();
     for (JsonNode p : c.path("params")) {
