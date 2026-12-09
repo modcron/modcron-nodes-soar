@@ -90,7 +90,11 @@ final class LiveLists {
     return out;
   }
 
-  /** The groups, by name, with their mode and member count under each. */
+  /**
+   * The groups, by name, with their mode and members under each. SOAR's member list holds names,
+   * and also {@code team:<id>} (every bot of a team) and {@code all:bots}: its size is not a head
+   * count, so it says how many names, and which teams or all bots, are in it.
+   */
   static List<Choice> groups(FormView form, String service) throws NodeError {
     List<Choice> out = new ArrayList<>();
     for (JsonNode g : get(form, service, "/groups").path("groups")) {
@@ -99,14 +103,32 @@ final class LiveLists {
         continue;
       }
       String mode = g.path("mode").asString("");
-      int members = g.path("members").size();
-      String about =
-          (mode.isEmpty() ? "" : mode + " group, ")
-              + members
-              + (members == 1 ? " member" : " members");
+      String about = (mode.isEmpty() ? "" : mode + " group, ") + members(g.path("members"));
       out.add(new Choice(name, name, about));
     }
     return out;
+  }
+
+  /** The members of a group in words: names counted, teams and all bots said as what they are. */
+  static String members(JsonNode list) {
+    int names = 0;
+    List<String> groups = new ArrayList<>();
+    for (JsonNode m : list) {
+      String v = m.asString("");
+      if (v.equals("all:bots")) {
+        groups.add("all bots");
+      } else if (v.startsWith("team:")) {
+        groups.add("team " + v.substring("team:".length()));
+      } else {
+        names++;
+      }
+    }
+    List<String> parts = new ArrayList<>();
+    if (names > 0 || groups.isEmpty()) {
+      parts.add(names + (names == 1 ? " member" : " members"));
+    }
+    parts.addAll(groups);
+    return String.join(", ", parts);
   }
 
   /** Whether a capability is an action: a POST under {@code /actions/}. */
@@ -173,18 +195,12 @@ final class LiveLists {
   static Param param(JsonNode p) {
     String name = p.path("name").asString("");
     String soarType = p.path("type").asString("string");
-    List<String> choices = new ArrayList<>();
-    for (JsonNode e : p.path("enum")) {
-      choices.add(e.asString());
-    }
     String type =
-        !choices.isEmpty()
-            ? "enum"
-            : switch (soarType) {
-              case "integer", "number" -> "number";
-              case "boolean" -> "boolean";
-              default -> "string";
-            };
+        switch (soarType) {
+          case "integer", "number" -> "number";
+          case "boolean" -> "boolean";
+          default -> "string";
+        };
     String where =
         switch (p.path("in").asString("body")) {
           case "path" -> "in the address";
@@ -202,6 +218,6 @@ final class LiveLists {
         p.path("required").asBoolean(false),
         (description.isEmpty() ? "" : description + " ") + "(" + where + ")",
         def,
-        choices);
+        List.of());
   }
 }

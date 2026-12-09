@@ -38,7 +38,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " a record that does not fit a strict table (400), a version conflict on update"
             + " (409), no record with that number (404), a filter that is not valid JSON, a"
             + " missing table, key or record number. Throttled calls (429 at 600 requests a"
-            + " minute per key, 502, 503, 504) are repeated after the time SOAR asks for. Writes"
+            + " minute per key) are repeated after the time SOAR asks for; a read and a delete by record"
+            + " number are also repeated after a lost answer or a 502, 503 or 504, an insert or update"
+            + " is not. Writes"
             + " really happen even in a preview, so this node is not safe to simulate."
             + Help.OLDER_API)
 public class SoarDatatable implements ProcessNode<SoarDatatable.Config> {
@@ -239,7 +241,8 @@ public class SoarDatatable implements ProcessNode<SoarDatatable.Config> {
             key);
       }
       default -> {
-        return s.call("DELETE", records + "/" + number(c, in), null, null, key);
+        // Deleting a record by its number twice is deleting it once: safe to send again.
+        return s.call("DELETE", records + "/" + number(c, in), null, null, key, true);
       }
     }
   }

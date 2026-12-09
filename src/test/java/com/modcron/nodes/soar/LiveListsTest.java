@@ -92,6 +92,38 @@ class LiveListsTest {
   }
 
   @Test
+  void membersThatAreTeamsOrAllBotsAreNotCountedAsPeople() throws Exception {
+    soar.close();
+    soar = Recorded.standIn();
+    soar.on(
+        "GET",
+        Recorded.API + "/groups",
+        s ->
+            FakeSoar.Reply.ok(
+                "{\"ok\":true,\"groups\":["
+                    + "{\"name\":\"a\",\"mode\":\"announce\",\"members\":[\"all:bots\"]},"
+                    + "{\"name\":\"b\",\"mode\":\"chat\",\"members\":[\"tim\",\"team:ops\",\"x\",\"team:dev\"]},"
+                    + "{\"name\":\"c\",\"mode\":\"chat\",\"members\":[]},"
+                    + "{\"name\":\"d\",\"mode\":\"chat\",\"members\":[\"tim\"]}]}"));
+    start(SoarIntegrationGroup.class, Map.of("group", "a", "sender", "ci", "text", "hi"));
+    List<Choice> groups = h.options("group");
+    assertThat(groups.get(0).description()).isEqualTo("announce group, all bots");
+    assertThat(groups.get(1).description()).isEqualTo("chat group, 2 members, team ops, team dev");
+    assertThat(groups.get(2).description()).isEqualTo("chat group, 0 members");
+    assertThat(groups.get(3).description()).isEqualTo("chat group, 1 member");
+  }
+
+  @Test
+  void anEnumKeyOnAParameterIsNotReadSoarSendsNone() {
+    ObjectNode p = FakeSoar.J.createObjectNode();
+    p.put("name", "x").put("type", "string").put("in", "body");
+    p.putArray("enum").add("a").add("b");
+    Param param = LiveLists.param(p);
+    assertThat(param.type()).isEqualTo("string");
+    assertThat(param.enumValues()).isEmpty();
+  }
+
+  @Test
   void theActionsAreTheRecordedActionCapabilities() {
     start(SoarIntegrationAction.class, Map.of("action", "bot.restart", "bot", "demo-bot"));
     List<Choice> actions = h.options("action");

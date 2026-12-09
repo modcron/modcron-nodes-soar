@@ -341,6 +341,31 @@ class SoarIntegrationBotTest {
   }
 
   @Test
+  void anAnswerWithoutASeqIsSaidInWordsAndNothingIsReadFromTheStart() {
+    for (String answer :
+        new String[] {
+          "{\"ok\":true,\"messageId\":\"m1\",\"timedOut\":true,\"replies\":[]}",
+          "{\"ok\":true,\"messageId\":\"m1\",\"seq\":\"7\",\"timedOut\":true}"
+        }) {
+      soar.close();
+      try {
+        soar = Recorded.standIn();
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+      soar.on("POST", MESSAGES, Reply.ok(answer));
+      soar.on("GET", MESSAGES, Reply.ok("{\"messages\":[],\"lastSeq\":0}"));
+      start(Map.of("waitSeconds", 200));
+      h.send(IN);
+      Message e = h.nextError();
+      assertThat(e.error().what()).contains("no seq").contains("may have been sent").contains("not sent again");
+      assertThat(soar.requests("POST", MESSAGES)).hasSize(1);
+      assertThat(soar.requests("GET", MESSAGES)).isEmpty();
+      h.close();
+    }
+  }
+
+  @Test
   void aPostIsNeverSentAgainAfterTheConnectionWasLost() {
     soar.on("POST", MESSAGES, Reply.drop());
     start(Map.of("waitSeconds", 30));

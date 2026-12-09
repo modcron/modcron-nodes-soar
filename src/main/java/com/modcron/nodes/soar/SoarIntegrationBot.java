@@ -215,6 +215,15 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
           a = Integration.post(poster, post);
         }
         ObjectNode result = Support.F.objectNode();
+        if (!a.path("seq").isNumber()) {
+          // SOAR always numbers a bot's message. Without it there is nothing to read on from: never
+          // from the start of the conversation, which would report earlier replies as new.
+          throw new NodeError(
+              "SOAR's answer to the send to "
+                  + bot
+                  + " had no seq. The message may have been sent; it was not sent again, and no"
+                  + " reply was read");
+        }
         long seq = a.path("seq").asLong();
         result.put("messageId", a.path("messageId").asString(""));
         result.put("seq", seq);

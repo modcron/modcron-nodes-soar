@@ -21,8 +21,9 @@ import tools.jackson.databind.node.ObjectNode;
  * secret: one in the address (a group webhook), a bearer token for a bot webhook, and a bearer key
  * for a datatable. The caller says which with each call: a path that holds its secret, or a bearer
  * token. The client repeats a call that was throttled (429), and a call that is safe to repeat
- * (GET, HEAD, PUT, DELETE) that failed in transit or was answered 502, 503 or 504, after the time
- * SOAR asks for; a POST or PATCH is never repeated after an unknown outcome. It turns SOAR's error
+ * (GET, HEAD, OPTIONS, and a datatable record's delete by number) that failed in transit or was
+ * answered 502, 503 or 504, after the time SOAR asks for; any other call is never repeated after
+ * an unknown outcome. It turns SOAR's error
  * answers into {@link SoarException}. A secret is never written to an error message: addresses are
  * left out of them.
  */
@@ -77,8 +78,32 @@ final class SoarClient {
   /** Any call with a JSON body; the answer's JSON, or an empty object when there is none. */
   JsonNode call(String method, String path, Map<String, String> query, JsonNode body, String bearer)
       throws SoarException, NodeError {
+    return call(method, path, query, body, bearer, idempotent(method));
+  }
+
+  /**
+   * As above; {@code repeatable} says the call may be sent again after an unknown outcome (only
+   * for one where doing it twice is doing it once, such as deleting a record by its number).
+   */
+  JsonNode call(
+      String method,
+      String path,
+      Map<String, String> query,
+      JsonNode body,
+      String bearer,
+      boolean repeatable)
+      throws SoarException, NodeError {
     byte[] bytes = body == null ? null : JSON.writeValueAsBytes(body);
-    Raw raw = raw(method, path, query, bytes, body == null ? null : "application/json", bearer);
+    Raw raw =
+        raw(
+            method,
+            path,
+            query,
+            bytes,
+            body == null ? null : "application/json",
+            bearer,
+            MAX_ANSWER_BYTES,
+            repeatable);
     try {
       return raw.json();
     } catch (RuntimeException e) {
@@ -116,6 +141,23 @@ final class SoarClient {
       String bearer,
       long maxBytes)
       throws SoarException, NodeError {
+    return raw(method, path, query, body, contentType, bearer, maxBytes, idempotent(method));
+  }
+
+  /**
+   * As above, and {@code repeatable}: whether a try that may have been carried out (a lost
+   * connection, a 502, 503 or 504) may be sent again.
+   */
+  Raw raw(
+      String method,
+      String path,
+      Map<String, String> query,
+      byte[] body,
+      String contentType,
+      String bearer,
+      long maxBytes,
+      boolean repeatable)
+      throws SoarException, NodeError {
     if (!path.startsWith("/") || path.startsWith("//") || path.contains("://")) {
       // Secrets are only ever sent to the SOAR server's own address.
       throw new NodeError("The path must start with a single / and be on the SOAR server");
@@ -142,12 +184,12 @@ final class SoarClient {
         throw new NodeError(Why.of(e) + givenUp(more));
       } catch (Lost e) {
         // The call may have been acted on: only one that is safe to repeat is sent again.
-        boolean more = idempotent(method) && attempt < maxTries;
+        boolean more = repeatable && attempt < maxTries;
         if (more && retryInTime(deadline, waitMillis(null, attempt))) {
           mayHaveHappened = true;
           continue;
         }
-        throw new NodeError(Why.of(e) + unknown(method) + givenUp(more));
+        throw new NodeError(Why.of(e) + unknown(repeatable) + givenUp(more));
       }
       int status = r.status();
       if (status >= 200 && status < 300) {
@@ -155,18 +197,18 @@ final class SoarClient {
       }
       // A DELETE repeated after a try that may have gone through: "not found" now means it is
       // deleted, as asked.
-      if (status == 404 && mayHaveHappened && method.equalsIgnoreCase("DELETE")) {
+      if (status == 404 && mayHaveHappened && repeatable && method.equalsIgnoreCase("DELETE")) {
         return new Raw(204, r.headers(), new byte[0]);
       }
-      if (retryable(method, status)
+      if (retryable(repeatable, status)
           && attempt < maxTries
           && retryInTime(deadline, waitMillis(r.headers().get("retry-after"), attempt))) {
         mayHaveHappened |= status >= 500;
         continue;
       }
       SoarException failure = error(status, r.body());
-      if (status >= 500 && !idempotent(method)) {
-        throw new SoarException(status, failure.getMessage() + unknown(method));
+      if (status >= 500 && !repeatable) {
+        throw new SoarException(status, failure.getMessage() + unknown(repeatable));
       }
       throw failure;
     }
@@ -204,14 +246,14 @@ final class SoarClient {
       "; the request may or may not have been carried out (not repeated, as it is not safe to"
           + " repeat)";
 
-  private static String unknown(String method) {
-    return idempotent(method) ? "" : NOT_REPEATED;
+  private static String unknown(boolean repeatable) {
+    return repeatable ? "" : NOT_REPEATED;
   }
 
-  /** Whether repeating the method changes nothing more than doing it once. */
+  /** Whether a method only reads: it may be sent again whatever came of the first try. */
   static boolean idempotent(String method) {
     return switch (method.toUpperCase(java.util.Locale.ROOT)) {
-      case "GET", "HEAD", "PUT", "DELETE" -> true;
+      case "GET", "HEAD", "OPTIONS" -> true;
       default -> false;
     };
   }
@@ -219,13 +261,13 @@ final class SoarClient {
   /**
    * Whether an error answer is worth another try. A 429 was refused, so any method may be sent
    * again; a 502, 503 or 504 may come after SOAR did the work (and SOAR has no idempotency key), so
-   * only a method that is safe to repeat is.
+   * only a call that is safe to repeat is.
    */
-  static boolean retryable(String method, int status) {
+  static boolean retryable(boolean repeatable, int status) {
     if (status == 429) {
       return true;
     }
-    return idempotent(method) && (status == 502 || status == 503 || status == 504);
+    return repeatable && (status == 502 || status == 503 || status == 504);
   }
 
   /** Waits with the client's sleeper. */

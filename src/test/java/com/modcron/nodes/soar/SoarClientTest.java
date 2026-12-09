@@ -225,7 +225,7 @@ class SoarClientTest extends SoarTestBase {
 
   @Test
   void aCallThatIsSafeToRepeatIsSentAgainAfter5xxAndAfterALostAnswer() throws Exception {
-    for (String method : new String[] {"GET", "PUT", "DELETE"}) {
+    for (String method : new String[] {"GET", "HEAD", "OPTIONS"}) {
       freshSoar();
       AtomicInteger n = new AtomicInteger();
       soar.on(
@@ -240,6 +240,38 @@ class SoarClientTest extends SoarTestBase {
     soar.on("GET", "/z", s -> n.incrementAndGet() == 1 ? Reply.drop() : ok("{\"a\":1}"));
     client(new ArrayList<>()).call("GET", "/z", null, null, null);
     assertThat(soar.requests("GET", "/z")).hasSize(2);
+  }
+
+  @Test
+  void aPutDeletePatchOrPostThatMayHaveBeenCarriedOutIsNeverSentAgain() throws Exception {
+    for (String method : new String[] {"PUT", "DELETE", "PATCH", "POST"}) {
+      for (boolean lost : new boolean[] {true, false}) {
+        freshSoar();
+        soar.on(method, "/z", s -> lost ? Reply.drop() : Reply.error(503, "busy"));
+        var waits = new ArrayList<Long>();
+        assertThatThrownBy(() -> client(waits).call(method, "/z", null, null, null))
+            .as(method + (lost ? " lost" : " 503"))
+            .hasMessageContaining("may or may not have been carried out");
+        assertThat(soar.requests(method, "/z")).as(method).hasSize(1);
+        assertThat(waits).isEmpty();
+      }
+    }
+  }
+
+  @Test
+  void aThrottledPutIsStillSentAgainForNothingWasDone() throws Exception {
+    AtomicInteger n = new AtomicInteger();
+    soar.on("PUT", "/z", s -> n.incrementAndGet() == 1 ? Reply.error(429, "slow") : ok("{\"a\":1}"));
+    client(new ArrayList<>()).call("PUT", "/z", null, null, null);
+    assertThat(soar.requests("PUT", "/z")).hasSize(2);
+  }
+
+  @Test
+  void aDeleteMarkedRepeatableIsSentAgainAfterA5xx() throws Exception {
+    AtomicInteger n = new AtomicInteger();
+    soar.on("DELETE", "/z", s -> n.incrementAndGet() == 1 ? Reply.error(502, "bad") : ok("{}"));
+    client(new ArrayList<>()).call("DELETE", "/z", null, null, null, true);
+    assertThat(soar.requests("DELETE", "/z")).hasSize(2);
   }
 
   /**
@@ -293,11 +325,17 @@ class SoarClientTest extends SoarTestBase {
         s -> calls.incrementAndGet() == 1 ? Reply.error(503, "busy") : Reply.error(404, "no such"));
     assertThat(
             client(new ArrayList<>())
-                .raw("DELETE", "/d", java.util.Map.of(), null, null, null)
+                .raw("DELETE", "/d", java.util.Map.of(), null, null, null, 1000000, true)
                 .status())
         .isEqualTo(204);
     assertThat(calls).hasValue(2);
     soar.on("DELETE", "/gone", Reply.error(404, "no such"));
+    assertThatThrownBy(() ->
+            client(new ArrayList<>())
+                .raw("DELETE", "/gone", java.util.Map.of(), null, null, null, 1000000, true))
+        .isInstanceOf(SoarException.class)
+        .hasMessageContaining("no such");
+    // A user's DELETE is not repeated, so a 404 is never "done".
     assertThatThrownBy(() ->
             client(new ArrayList<>()).raw("DELETE", "/gone", java.util.Map.of(), null, null, null))
         .isInstanceOf(SoarException.class);

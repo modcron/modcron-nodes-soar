@@ -35,8 +35,10 @@ import tools.jackson.databind.node.ObjectNode;
             + " empty object when there is none). Anything SOAR answers with an error status goes to the error"
             + " output with the status and SOAR's message, and so do a path that is not on the SOAR"
             + " server (it must start with a single / and may not hold a scheme), a body that is"
-            + " not valid JSON, an unknown secret and an answer that is not JSON. Throttled calls"
-            + " (429, 502, 503, 504) are repeated after the time SOAR asks for. The call really"
+            + " not valid JSON, an unknown secret and an answer that is not JSON. A throttled call"
+            + " (429) is repeated after the time SOAR asks for; so is a GET that fails in transit or"
+            + " gets 502, 503 or 504. A POST, PUT, PATCH or DELETE that may have been carried out is"
+            + " never repeated: the error says so. The call really"
             + " happens even in a preview, so this node is not safe to simulate."
             + Help.OLDER_API)
 public class SoarRequest implements ProcessNode<SoarRequest.Config> {
