@@ -15,9 +15,10 @@ import java.util.List;
 import tools.jackson.databind.JsonNode;
 
 /**
- * The live lists of the integration nodes' forms (Node API 0.6): the bots ({@code GET /bots}), the
- * groups ({@code GET /groups}) and the actions ({@code GET /capabilities}) of the SOAR the chosen
- * service names, and the parameters of the chosen action, from its capability's {@code params}.
+ * The live lists of the integration nodes' forms (Node API 0.7): the bots ({@code GET /bots}), the
+ * groups ({@code GET /groups}) and the capabilities, actions and reads ({@code GET /capabilities}),
+ * of the SOAR the chosen service names, and the parameters of the chosen one, from its {@code
+ * params}.
  * Asked only while a configuration form is open, within the server's 5 seconds: one try, a 4 s
  * limit, no waiting. When SOAR cannot be asked, a {@link NodeError} in words (the form then takes a
  * typed value); the key never appears in them.
@@ -131,24 +132,41 @@ final class LiveLists {
     return String.join(", ", parts);
   }
 
-  /** Whether a capability is an action: a POST under {@code /actions/}. */
-  static boolean isAction(JsonNode c) {
-    return c.path("method").asString("").equals("POST")
-        && c.path("path").asString("").contains("/actions/");
+  /** Whether a capability only reads: SOAR gives it as a GET. Anything else is an action. */
+  static boolean isRead(JsonNode c) {
+    return c.path("method").asString("").strip().equalsIgnoreCase("GET");
   }
 
-  /** The actions SOAR offers this integration now, by id, with title and description. */
+  /** The group names of the drop-down: what acts on SOAR, then what only reads from it. */
+  static final String ACTIONS_GROUP = "Actions";
+
+  static final String READS_GROUP = "Reads";
+
+  /**
+   * Every capability SOAR offers this integration now, by id, with title and description: the
+   * actions first, then the reads, each label starting with its group ("Actions › Restart a bot
+   * (bot.restart)", "Reads › List bots (instance.list-bots)"), as a choice has no group of its own.
+   */
   static List<Choice> actions(FormView form, String service) throws NodeError {
-    List<Choice> out = new ArrayList<>();
+    List<Choice> actions = new ArrayList<>();
+    List<Choice> reads = new ArrayList<>();
     for (JsonNode c : get(form, service, "/capabilities").path("capabilities")) {
-      if (isAction(c) && !c.path("id").asString("").isEmpty()) {
-        String id = c.path("id").asString();
-        String title = c.path("title").asString(id);
-        String description = c.path("description").asString("");
-        out.add(new Choice(id, title + " (" + id + ")", description.isEmpty() ? null : description));
+      if (c.path("id").asString("").isEmpty()) {
+        continue;
       }
+      String id = c.path("id").asString();
+      String title = c.path("title").asString(id);
+      String description = c.path("description").asString("");
+      boolean read = isRead(c);
+      (read ? reads : actions)
+          .add(
+              new Choice(
+                  id,
+                  (read ? READS_GROUP : ACTIONS_GROUP) + " › " + title + " (" + id + ")",
+                  description.isEmpty() ? null : description));
     }
-    return out;
+    actions.addAll(reads);
+    return actions;
   }
 
   /**
@@ -163,7 +181,7 @@ final class LiveLists {
     if (c == null) {
       // Not the id itself: the server blanks config text echoed in a form's words.
       throw new NodeError(
-          "SOAR does not offer this action to this integration: it is switched off in SOAR →"
+          "SOAR does not offer this capability to this integration: it is switched off in SOAR →"
               + " Settings → Modcron, or this SOAR does not have it");
     }
     List<Param> out = new ArrayList<>();
@@ -171,7 +189,7 @@ final class LiveLists {
       if (covered(p)) {
         continue;
       }
-      out.add(param(p));
+      out.add(param(p, isRead(c)));
     }
     return out;
   }
@@ -191,8 +209,23 @@ final class LiveLists {
     return p.path("in").asString("").equals("path") && p.path("name").asString("").equals("bot");
   }
 
-  /** One of SOAR's parameters as a form input: SOAR's type mapped to the form's four. */
+  /** One of SOAR's parameters of an action, as a form input. */
   static Param param(JsonNode p) {
+    return param(p, false);
+  }
+
+  /**
+   * Where a parameter goes: {@code path}, {@code query} or {@code body} as SOAR says ({@code body}
+   * when it says nothing); for a read (a GET, which has no body) anything but the path goes in the
+   * query.
+   */
+  static String where(JsonNode p, boolean read) {
+    String in = p.path("in").asString("body");
+    return in.equals("path") || in.equals("query") ? in : read ? "query" : "body";
+  }
+
+  /** One of SOAR's parameters as a form input: SOAR's type mapped to the form's four. */
+  static Param param(JsonNode p, boolean read) {
     String name = p.path("name").asString("");
     String soarType = p.path("type").asString("string");
     String type =
@@ -202,7 +235,7 @@ final class LiveLists {
           default -> "string";
         };
     String where =
-        switch (p.path("in").asString("body")) {
+        switch (where(p, read)) {
           case "path" -> "in the address";
           case "query" -> "in the query";
           default -> "in the body";

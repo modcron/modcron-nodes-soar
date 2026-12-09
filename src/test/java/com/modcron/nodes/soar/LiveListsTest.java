@@ -19,7 +19,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The live lists of the integration nodes' forms (Node API 0.6), asked as a form asks ({@code
+ * The live lists of the integration nodes' forms (Node API 0.7), asked as a form asks ({@code
  * NodeHarness.options} and {@code params}), against a stand-in SOAR answering the recorded fixtures.
  */
 class LiveListsTest {
@@ -124,19 +124,29 @@ class LiveListsTest {
   }
 
   @Test
-  void theActionsAreTheRecordedActionCapabilities() {
+  void everyRecordedCapabilityIsOfferedActionsFirstThenReads() {
     start(SoarIntegrationAction.class, Map.of("action", "bot.restart", "bot", "demo-bot"));
-    List<Choice> actions = h.options("action");
-    List<String> expected = new ArrayList<>();
+    List<Choice> offered = h.options("action");
+    List<String> actions = new ArrayList<>();
+    List<String> reads = new ArrayList<>();
     for (JsonNode c : Recorded.body("capabilities").path("capabilities")) {
-      if (c.path("method").asString().equals("POST") && c.path("path").asString().contains("/actions/")) {
-        expected.add(c.path("id").asString());
-      }
+      (c.path("method").asString().equals("GET") ? reads : actions).add(c.path("id").asString());
     }
-    assertThat(values(actions)).containsExactlyElementsOf(expected).hasSize(9);
-    Choice restart = actions.stream().filter(a -> a.value().equals("bot.restart")).findFirst().get();
-    assertThat(restart.label()).isEqualTo("Restart a bot (bot.restart)");
+    List<String> expected = new ArrayList<>(actions);
+    expected.addAll(reads);
+    assertThat(values(offered)).containsExactlyElementsOf(expected).hasSize(15);
+    assertThat(reads)
+        .containsExactly("instance.list-bots", "instance.list-groups", "instance.file", "bot.messages");
+    for (Choice c : offered) {
+      String group = reads.contains(c.value()) ? "Reads › " : "Actions › ";
+      assertThat(c.label()).as(c.value()).startsWith(group).endsWith(" (" + c.value() + ")");
+    }
+    Choice restart = offered.stream().filter(a -> a.value().equals("bot.restart")).findFirst().get();
+    assertThat(restart.label()).isEqualTo("Actions › Restart a bot (bot.restart)");
     assertThat(restart.description()).isEqualTo("Stops and starts the bot's process.");
+    Choice bots =
+        offered.stream().filter(a -> a.value().equals("instance.list-bots")).findFirst().get();
+    assertThat(bots.label()).isEqualTo("Reads › List bots (instance.list-bots)");
     assertThat(values(h.options("bot"))).contains("demo-bot");
   }
 
@@ -145,7 +155,22 @@ class LiveListsTest {
     soar.close();
     soar = Recorded.standIn("capabilities-compact-disabled");
     start(SoarIntegrationAction.class, Map.of("action", "bot.restart", "bot", "demo-bot"));
-    assertThat(values(h.options("action"))).hasSize(8).doesNotContain("bot.compact");
+    assertThat(values(h.options("action"))).hasSize(14).doesNotContain("bot.compact");
+  }
+
+  @Test
+  void aReadsParametersGoInTheAddressOrTheQuery() {
+    start(SoarIntegrationAction.class, Map.of("action", "bot.messages", "bot", "demo-bot"));
+    List<Param> ps = h.params("params");
+    assertThat(ps.stream().map(Param::name).toList())
+        .containsExactly("sender", "after", "limit", "wait", "until");
+    assertThat(ps).allSatisfy(p -> assertThat(p.description()).endsWith("(in the query)"));
+    h.close();
+    start(SoarIntegrationAction.class, Map.of("action", "instance.file"));
+    assertThat(h.params("params")).singleElement().satisfies(p -> {
+      assertThat(p.name()).isEqualTo("fileId");
+      assertThat(p.description()).endsWith("(in the address)");
+    });
   }
 
   @Test
@@ -169,7 +194,7 @@ class LiveListsTest {
     soar = Recorded.standIn("capabilities-compact-disabled");
     start(SoarIntegrationAction.class, Map.of("action", "bot.compact", "bot", "demo-bot"));
     assertThatThrownBy(() -> h.params("params"))
-        .hasMessageStartingWith("SOAR does not offer this action to this integration");
+        .hasMessageStartingWith("SOAR does not offer this capability to this integration");
   }
 
   @Test

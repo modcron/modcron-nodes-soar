@@ -37,6 +37,27 @@ class SoarIntegrationGroupAndActionTest {
       h.close();
     }
     soar.close();
+    noGuessedPaths();
+  }
+
+  /**
+   * Every call the nodes made is one SOAR lists: its method and a path of SOAR's with each
+   * {placeholder} filled. A test that gives its own list of capabilities names its own paths.
+   */
+  void noGuessedPaths() {
+    List<String> allowed = new ArrayList<>(List.of("GET " + Recorded.API + "/capabilities"));
+    for (JsonNode c : Recorded.json("capabilities.json").path("capabilities")) {
+      allowed.add(
+          c.path("method").asString()
+              + " "
+              + Recorded.API
+              + c.path("path").asString().replaceAll("\\{[a-zA-Z]+}", "[^/]+"));
+    }
+    allowed.add("DELETE " + Recorded.API + "/somewhere/[^/]+/memory");
+    for (FakeSoar.Seen r : soar.seen) {
+      String call = r.method() + " " + r.path();
+      assertThat(allowed.stream().anyMatch(call::matches)).as("a call SOAR lists: " + call).isTrue();
+    }
   }
 
   NodeHarness start(Class<?> type, Map<String, Object> config, boolean simulating) {
@@ -243,21 +264,22 @@ class SoarIntegrationGroupAndActionTest {
   }
 
   @Test
-  void aSwitchedOffActionIsNamedAtStartAndWhenCalled() throws Exception {
+  void aSwitchedOffActionIsNamedAtStartAndRefusedWithoutSending() throws Exception {
     soar.close();
     soar = Recorded.standIn("capabilities-compact-disabled");
     String path = pathOf("403-capability-disabled");
     soar.on("POST", path, Recorded.keyedReply("403-capability-disabled"));
     start(SoarIntegrationAction.class, Map.of("action", "bot.compact", "bot", "demo-bot"), false);
     String words =
-        "SOAR has switched off 'Compact the context' for this integration: turn it on in SOAR →"
-            + " Settings → Modcron";
+        "SOAR does not offer 'Compact the context' (bot.compact) to this integration: it is not in"
+            + " SOAR's list of capabilities (switched off in SOAR → Settings → Modcron, or this"
+            + " SOAR has no such capability)";
     assertThat(h.awaitAlarm().text()).isEqualTo(words);
     assertThat(h.log()).contains("SOAR 1.1.0: 14 capabilities enabled for this integration");
     h.send("{}");
     Message e = h.nextError();
-    assertThat(e.error().what()).isEqualTo(words);
-    assertThat(soar.requests("POST", path)).hasSize(1);
+    assertThat(e.error().what()).isEqualTo(words + ". Nothing was sent.");
+    assertThat(soar.requests("POST", ".*")).isEmpty();
     keyNowhere(e);
   }
 
@@ -269,12 +291,148 @@ class SoarIntegrationGroupAndActionTest {
   }
 
   @Test
-  void anActionSoarDoesNotListRaisesTheAlarmAtStart() {
+  void anIdSoarDoesNotListIsRefusedByNameAtStartAndPerMessage() {
     start(SoarIntegrationAction.class, Map.of("action", "instance.dance"), false);
-    assertThat(h.awaitAlarm().text())
-        .isEqualTo(
-            "SOAR has switched off 'instance.dance' for this integration: turn it on in SOAR →"
-                + " Settings → Modcron");
+    String words =
+        "SOAR does not offer 'instance.dance' to this integration: it is not in SOAR's list of"
+            + " capabilities (switched off in SOAR → Settings → Modcron, or this SOAR has no such"
+            + " capability)";
+    assertThat(h.awaitAlarm().text()).isEqualTo(words);
+    h.send("{}");
+    assertThat(h.nextError().error().what()).isEqualTo(words + ". Nothing was sent.");
+    assertThat(soar.seen).allSatisfy(r -> assertThat(r.path()).isEqualTo(Recorded.API + "/capabilities"));
+  }
+
+  // ------------------------------------------------------------------ SOAR Action: reads
+
+  @Test
+  void listBotsIsAGetOfBotsAndTheListIsTheResult() {
+    soar.on("GET", Recorded.API + "/bots", Recorded.keyedReply("list-bots"));
+    start(SoarIntegrationAction.class, Map.of("action", "instance.list-bots"), false);
+    h.send("{}");
+    JsonNode out = h.next("out").payload();
+    assertThat(out).isEqualTo(Recorded.body("list-bots"));
+    assertThat(out.path("bots").size()).isEqualTo(9);
+    List<FakeSoar.Seen> gets = soar.requests("GET", Recorded.API + "/bots");
+    assertThat(gets).hasSize(1);
+    assertThat(gets.getFirst().query()).isNull();
+    assertThat(gets.getFirst().bodyBytes()).isEmpty();
+    // What 0.5.1 sent for it, and got 404 for: never again.
+    assertThat(soar.requests("POST", ".*")).isEmpty();
+    assertThat(soar.requests(".*", ".*/instance/actions/list-bots")).isEmpty();
+    assertThat(h.alarm()).isNull();
+  }
+
+  @Test
+  void listGroupsIsAGetOfGroups() {
+    soar.on("GET", Recorded.API + "/groups", Recorded.keyedReply("list-groups"));
+    start(SoarIntegrationAction.class, Map.of("action", "instance.list-groups"), false);
+    h.send("{}");
+    assertThat(h.next("out").payload()).isEqualTo(Recorded.body("list-groups"));
+    assertThat(soar.requests("POST", ".*")).isEmpty();
+  }
+
+  @Test
+  void aReadsParametersGoInTheQueryAndItsAddressIsFilledAndEncoded() {
+    String path = Recorded.API + "/bots/demo%20bot/messages";
+    soar.on("GET", path, Recorded.keyedReply("bot-messages-wait-turn-ended"));
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "bot.messages");
+    c.put("bot", "demo bot");
+    c.put("params", Map.of("sender", "demo-user", "after", 63, "wait", 5));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    assertThat(h.next("out").payload()).isEqualTo(Recorded.body("bot-messages-wait-turn-ended"));
+    FakeSoar.Seen get = soar.requests("GET", path).getFirst();
+    assertThat(get.params()).isEqualTo(Map.of("sender", "demo-user", "after", "63", "wait", "5"));
+    assertThat(get.bodyBytes()).isEmpty();
+  }
+
+  @Test
+  void aReadIsAskedAgainAfterAGatewayOutageAnActionNeverIs() {
+    int[] n = {0};
+    soar.on(
+        "GET",
+        Recorded.API + "/bots",
+        r -> n[0]++ == 0 ? Reply.json(502, "<html>bad gateway</html>") : Recorded.reply("list-bots"));
+    start(SoarIntegrationAction.class, Map.of("action", "instance.list-bots"), false);
+    h.send("{}");
+    assertThat(h.next("out").payload()).isEqualTo(Recorded.body("list-bots"));
+    assertThat(soar.requests("GET", Recorded.API + "/bots")).hasSize(2);
+  }
+
+  @Test
+  void aFileReadComesAsAnAttachment() {
+    byte[] png = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
+    soar.on(
+        "GET",
+        Recorded.API + "/files/f12",
+        new Reply(200, png, Map.of("Content-Type", "image/png")));
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "instance.file");
+    c.put("params", Map.of("fileId", "f12"));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    Message out = h.next("out");
+    assertThat(out.payload().path("file").asString()).isEqualTo("f12");
+    assertThat(out.payload().path("mimeType").asString()).isEqualTo("image/png");
+    assertThat(out.payload().path("size").asLong()).isEqualTo(png.length);
+    assertThat(out.attachments()).containsKey("f12");
+    assertThat(out.attachments().get("f12").size()).isEqualTo(png.length);
+  }
+
+  @Test
+  void aReadWithoutItsRequiredParameterIsRefusedBeforeSending() {
+    start(SoarIntegrationAction.class, Map.of("action", "instance.file"), false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .isEqualTo("The read instance.file needs the parameter fileId");
+    assertThat(soar.requests(".*", Recorded.API + "/files/.*")).isEmpty();
+  }
+
+  @Test
+  void whenSoarCannotBeAskedAtStartNothingIsGuessedAndItIsAskedAgainPerMessage() throws Exception {
+    soar.down();
+    start(SoarIntegrationAction.class, Map.of("action", "instance.pause-all"), false);
+    assertThat(h.awaitAlarm().text()).startsWith("Could not reach SOAR");
+    Integration.Shared.forget();
+    h.send("{}");
+    String what = h.nextError().error().what();
+    assertThat(what)
+        .startsWith(
+            "Not sent: SOAR's list of capabilities is not known yet, so the method and address of"
+                + " 'Pause all' (instance.pause-all) are not known (they are never guessed);"
+                + " asking SOAR for the list failed: Could not reach SOAR");
+    soar.up();
+    soar.on("POST", PAUSE, Recorded.keyedReply("instance-pause-all"));
+    Integration.Shared.forget();
+    h.send("{}");
+    assertThat(h.next("out").payload()).isEqualTo(Recorded.body("instance-pause-all"));
+    assertThat(soar.requests("POST", ".*")).hasSize(1);
+    assertThat(h.alarm()).isNull();
+  }
+
+  @Test
+  void aCapabilityIsCalledWithTheMethodAndPathSoarGivesNotByItsName() throws Exception {
+    // A later SOAR may give any path: the node follows it, and a DELETE is never repeated.
+    soar.close();
+    soar = new FakeSoar();
+    Integration.Shared.forget();
+    soar.on(
+        "GET",
+        Recorded.API + "/capabilities",
+        Reply.ok(
+            "{\"ok\":true,\"serverVersion\":\"9.9.9\",\"capabilities\":["
+                + "{\"id\":\"bot.forget\",\"title\":\"Forget\",\"method\":\"DELETE\","
+                + "\"path\":\"/somewhere/{bot}/memory\",\"params\":[{\"name\":\"bot\","
+                + "\"in\":\"path\",\"required\":true}]}]}"));
+    soar.on("DELETE", Recorded.API + "/somewhere/demo-bot/memory", Reply.json(502, "<html>x</html>"));
+    start(SoarIntegrationAction.class, Map.of("action", "bot.forget", "bot", "demo-bot"), false);
+    SoarIntegrationBotTest.awaitLog(h, "1 capabilities enabled");
+    h.send("{}");
+    assertThat(h.nextError().error().what()).contains("may or may not have been carried out");
+    assertThat(soar.requests("DELETE", ".*")).hasSize(1);
+    assertThat(soar.requests("POST", ".*")).isEmpty();
   }
 
   @Test
@@ -311,16 +469,26 @@ class SoarIntegrationGroupAndActionTest {
   // ------------------------------------------------------------------ suggestions
 
   @Test
-  void theActionSuggestionsAndHelpAreSoarsRecordedActions() {
+  void theSuggestionsAndHelpAreSoarsRecordedCapabilities() {
     List<String> ids = new ArrayList<>();
+    List<String> reads = new ArrayList<>();
+    List<String> bots = new ArrayList<>();
     List<JsonNode> actions = new ArrayList<>();
     for (JsonNode c : Recorded.json("capabilities.json").path("capabilities")) {
-      if (c.path("method").asString().equals("POST") && c.path("path").asString().contains("/actions/")) {
-        ids.add(c.path("id").asString());
+      String id = c.path("id").asString();
+      if (c.path("method").asString().equals("GET")) {
+        reads.add(id);
+      } else {
+        ids.add(id);
+      }
+      if (c.path("path").asString().contains("{bot}")) {
+        bots.add(id);
+      }
+      if (c.path("path").asString().contains("/actions/")) {
         actions.add(c);
       }
     }
-    assertThat(ids).hasSize(9);
+    assertThat(actions).hasSize(9);
     Engine engine =
         Engine.builder().classPathNodeTypes(false).nodeTypes(SoarIntegrationAction.class).build();
     engine.start();
@@ -332,9 +500,11 @@ class SoarIntegrationGroupAndActionTest {
     }
     var action = t.fields().stream().filter(f -> f.name().equals("action")).findFirst().get();
     // Live from SOAR (LiveListsTest); the static list is what the form shows when SOAR cannot be
-    // asked.
+    // asked: the actions, then the reads.
     assertThat(action.kind()).isEqualTo("select");
-    assertThat(action.options()).containsExactlyElementsOf(ids);
+    assertThat(action.options().subList(0, ids.size())).containsExactlyInAnyOrderElementsOf(ids);
+    assertThat(action.options().subList(ids.size(), action.options().size()))
+        .containsExactlyInAnyOrderElementsOf(reads);
     for (JsonNode c : actions) {
       String d = c.path("description").asString();
       String said = Character.toLowerCase(d.charAt(0)) + d.substring(1, d.length() - 1);
@@ -342,9 +512,13 @@ class SoarIntegrationGroupAndActionTest {
           .as(c.path("id").asString())
           .contains(c.path("id").asString() + " (" + c.path("title").asString() + ": " + said + ")");
     }
-    assertThat(t.description()).contains("act on SOAR immediately");
+    for (String r : reads) {
+      assertThat(t.description()).contains(r + " (" + Capabilities.title(r) + ": ");
+    }
+    assertThat(t.name()).isEqualTo("SOAR Action");
+    assertThat(t.description()).contains("acts on SOAR immediately").contains("never an address of its own making");
     var bot = t.fields().stream().filter(f -> f.name().equals("bot")).findFirst().get();
-    assertThat(bot.showWhen())
-        .isEqualTo("action=" + String.join("|", ids.stream().filter(i -> i.startsWith("bot.")).toList()));
+    assertThat(List.of(bot.showWhen().substring("action=".length()).split("\\|")))
+        .containsExactlyInAnyOrderElementsOf(bots);
   }
 }

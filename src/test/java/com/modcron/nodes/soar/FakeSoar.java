@@ -151,11 +151,11 @@ final class FakeSoar implements AutoCloseable {
     return on(method, pathRegex, s -> reply);
   }
 
-  /** The requests seen so far for a method and path regex. */
+  /** The requests seen so far for a method regex and a path regex. */
   List<Seen> requests(String method, String pathRegex) {
     Pattern p = Pattern.compile(pathRegex);
     return seen.stream()
-        .filter(s -> s.method().equals(method) && p.matcher(s.path()).matches())
+        .filter(s -> s.method().matches(method) && p.matcher(s.path()).matches())
         .toList();
   }
 

@@ -4,9 +4,10 @@ import java.util.List;
 
 /**
  * The capabilities SOAR 1.1.0 offers an integration, as its {@code GET /capabilities} lists them:
- * for the suggestions and help texts of step 1 (static; step 2 reads them live) and for the title a
- * 403 names. SOAR may offer more than these: a node takes any id of the right form, and a capability
- * not listed here is named by its id. A test checks this list against SOAR's recorded answer.
+ * for the suggestions and help texts shown when SOAR cannot be asked, and for the title a 403
+ * names. Never used to call SOAR: a node calls a capability only with the method and path SOAR's
+ * own {@code /capabilities} gives for it. A capability not listed here is named by its id. A test
+ * checks this list against SOAR's recorded answer.
  */
 final class Capabilities {
   private Capabilities() {}
@@ -67,40 +68,57 @@ final class Capabilities {
                   + " allowed to post there), any other name is an external sender.",
               "POST",
               "/groups/{group}/messages"),
-          action("bot.start", "Start a bot", "Starts the bot's process on its host."),
-          action("bot.stop", "Stop a bot", "Stops the bot's process; it stays stopped until started."),
-          action("bot.restart", "Restart a bot", "Stops and starts the bot's process."),
+          action(
+              "bot.start",
+              "/bots/{bot}/actions/start",
+              "Start a bot",
+              "Starts the bot's process on its host."),
+          action(
+              "bot.stop",
+              "/bots/{bot}/actions/stop",
+              "Stop a bot",
+              "Stops the bot's process; it stays stopped until started."),
+          action(
+              "bot.restart",
+              "/bots/{bot}/actions/restart",
+              "Restart a bot",
+              "Stops and starts the bot's process."),
           action(
               "bot.abort",
+              "/bots/{bot}/actions/abort",
               "Abort the current turn",
               "Interrupts the turn the bot is working on; the work of that turn is lost."),
           action(
               "bot.compact",
+              "/bots/{bot}/actions/compact",
               "Compact the context",
               "Summarises the bot's conversation to free context; the detail is lost."),
           action(
               "bot.reset",
+              "/bots/{bot}/actions/reset",
               "Reset the context",
               "Starts a new session: the bot forgets the conversation (its memories and files"
                   + " stay)."),
           action(
               "bot.clear-queue",
+              "/bots/{bot}/actions/clear-queue",
               "Clear the Pi queue",
               "Drops the steering and follow-up messages queued inside the bot's Pi."),
           action(
               "instance.pause-all",
+              "/instance/actions/pause-all",
               "Pause all",
               "Stops all deliveries to bots (messages are still accepted and queued): the big"
                   + " Pause button."),
-          action("instance.resume-all", "Resume all", "Resumes deliveries to bots after Pause all."));
+          action(
+              "instance.resume-all",
+              "/instance/actions/resume-all",
+              "Resume all",
+              "Resumes deliveries to bots after Pause all."));
 
-  private static Capability action(String id, String title, String description) {
-    int dot = id.indexOf('.');
-    String target = id.substring(0, dot);
-    String name = id.substring(dot + 1);
-    String path =
-        target.equals("bot") ? "/bots/{bot}/actions/" + name : "/instance/actions/" + name;
-    return new Capability(id, target, title, description, "POST", path);
+  /** An action as SOAR lists it: a POST to the path SOAR gives. */
+  private static Capability action(String id, String path, String title, String description) {
+    return new Capability(id, id.substring(0, id.indexOf('.')), title, description, "POST", path);
   }
 
   /** The capability with this id, or null. */

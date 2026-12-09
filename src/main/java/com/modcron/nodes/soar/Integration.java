@@ -148,11 +148,33 @@ final class Integration {
       int maxTries,
       Prepaid prepaid)
       throws NodeError {
+    return client(host, s, timeout, maxTries, prepaid, 0);
+  }
+
+  /**
+   * A client for a read ({@code GET}) whose answer is read under the node's working memory: JSON up
+   * to {@code answerCap} bytes, a file up to SOAR's 20 MB.
+   */
+  static KitHttp reader(NodeHost<?> host, SoarIntegrationService s, Duration timeout, long answerCap)
+      throws NodeError {
+    return client(host, s, timeout, 5, null, answerCap);
+  }
+
+  private static KitHttp client(
+      NodeHost<?> host,
+      SoarIntegrationService s,
+      Duration timeout,
+      int maxTries,
+      Prepaid prepaid,
+      long answerCap)
+      throws NodeError {
     String key = s.key().strip();
     try {
       KitHttp.Builder b = KitHttp.of(host, base(s.url()), TlsTrust.VERIFIED);
       if (prepaid != null) {
         b.memory(prepaid).answerCap(prepaid.answerCap);
+      } else if (answerCap > 0) {
+        b.answerCap(answerCap).attachmentCap(MAX_FILE);
       }
       return b.service(SOAR)
           .timeout(timeout)
@@ -681,7 +703,7 @@ final class Integration {
   }
 
   /**
-   * Sends a POST and reads SOAR's JSON answer within the memory reserved before it was sent ({@link
+   * Sends an action (a POST, PUT, PATCH or DELETE) and reads SOAR's JSON answer within the memory reserved before it was sent ({@link
    * #prepay}). Once it may have reached SOAR, every failure says it may or may not have been
    * carried out: the kit says so for a lost connection, a timeout and a 5xx; here also for an
    * answer that is too large or cannot be read.
