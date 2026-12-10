@@ -51,7 +51,7 @@ final class SoarClients {
       throw new NodeError("The service " + service.strip() + " has no server address");
     }
     String url = svc.url();
-    return new SoarClient(url.strip(), timeout, 5, sleeper != null ? sleeper : wait);
+    return new SoarClient(Http.of(host.httpClient()), url.strip(), timeout, 5, sleeper != null ? sleeper : wait);
   }
 
   /** The value of the secret a field names. Its value is never put in a message. */

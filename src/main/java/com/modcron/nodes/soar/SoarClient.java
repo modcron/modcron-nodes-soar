@@ -54,21 +54,21 @@ final class SoarClient {
     }
   }
 
-  private static final HttpClient HTTP =
-      HttpClient.newBuilder()
-          .followRedirects(HttpClient.Redirect.NEVER)
-          .connectTimeout(Duration.ofSeconds(10))
-          // Virtual threads: the default is a cached pool of platform threads, which a burst of
-          // calls grows to hundreds.
-          .executor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor())
-          .build();
+  private final HttpClient http;
 
   private final String base;
   private final Duration timeout;
   private final int maxTries;
   private final Sleeper sleeper;
 
+  /** For tests: the JDK's default client, no host. */
   SoarClient(String base, Duration timeout, int maxTries, Sleeper sleeper) {
+    this(Http.plain(), base, timeout, maxTries, sleeper);
+  }
+
+  /** Over {@code http}: the server's outbound path (see {@link Http}). */
+  SoarClient(HttpClient http, String base, Duration timeout, int maxTries, Sleeper sleeper) {
+    this.http = http;
     this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
     this.timeout = timeout;
     this.maxTries = maxTries;
@@ -358,7 +358,7 @@ final class SoarClient {
           body == null
               ? HttpRequest.BodyPublishers.noBody()
               : HttpRequest.BodyPublishers.ofByteArray(body));
-      response = HTTP.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
+      response = http.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
       data = read(response.body(), maxBytes);
     } catch (IllegalArgumentException e) {
       throw new NodeError("The SOAR address or path is not valid");
@@ -367,6 +367,13 @@ final class SoarClient {
     } catch (java.net.http.HttpTimeoutException e) {
       throw new Lost("SOAR did not answer within " + limit.toSeconds() + " seconds");
     } catch (IOException e) {
+      if (e.getClass() == IOException.class && e.getCause() != null && e.getMessage() != null) {
+        // the server's own words (the outbound proxy refused, or the certificate is not trusted)
+        if (e.getCause() instanceof javax.net.ssl.SSLException) {
+          throw new Unsent("The TLS connection to SOAR failed: " + e.getMessage());
+        }
+        throw new Lost("The call to SOAR failed: " + e.getMessage());
+      }
       if (refused(e)) {
         throw new Unsent("The call to SOAR failed: " + e.getClass().getSimpleName());
       }
