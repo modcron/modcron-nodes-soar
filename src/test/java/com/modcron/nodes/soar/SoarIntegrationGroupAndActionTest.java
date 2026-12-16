@@ -324,6 +324,42 @@ class SoarIntegrationGroupAndActionTest {
   }
 
   @Test
+  void aReadOverItsCapIsRefusedInWordsThatNameASmallerPage() {
+    String path = Recorded.API + "/bots/demo-bot/messages";
+    soar.on("GET", path, r -> overTheCap());
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "bot.messages");
+    c.put("bot", "demo-bot");
+    c.put("params", Map.of("sender", "demo-user", "limit", 500));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .isEqualTo(
+            "The answer from SOAR is larger than 2 MB, the most this node reads; ask for fewer at"
+                + " once: a smaller limit in Parameters");
+  }
+
+  @Test
+  void aReadWithNoPageOverItsCapSaysSOAROffersNone() {
+    soar.on("GET", Recorded.API + "/bots", r -> overTheCap());
+    start(SoarIntegrationAction.class, Map.of("action", "instance.list-bots"), false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .isEqualTo(
+            "The answer from SOAR is larger than 2 MB, the most this node reads; SOAR offers no"
+                + " smaller page for this read");
+  }
+
+  /** A JSON answer one byte over a read's cap. */
+  static Reply overTheCap() {
+    byte[] b = new byte[(int) SoarIntegrationAction.READ_ANSWER_CAP + 1];
+    java.util.Arrays.fill(b, (byte) ' ');
+    b[0] = '{';
+    b[b.length - 1] = '}';
+    return new Reply(200, b, Map.of("Content-Type", "application/json"));
+  }
+
+  @Test
   void listGroupsIsAGetOfGroups() {
     soar.on("GET", Recorded.API + "/groups", Recorded.keyedReply("list-groups"));
     start(SoarIntegrationAction.class, Map.of("action", "instance.list-groups"), false);

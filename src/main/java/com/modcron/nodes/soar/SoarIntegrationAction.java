@@ -302,7 +302,8 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       return Outputs.to("out", Support.write(in, c.resultPath(), p));
     }
     try {
-      Outputs out = req.read() ? read(req, isFile(cap), c, in, host, s) : act(req, c, in, host, s);
+      Outputs out =
+          req.read() ? read(req, isFile(cap), cap, c, in, host, s) : act(req, c, in, host, s);
       host.clearAlarm();
       return out;
     } catch (NodeError e) {
@@ -339,6 +340,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
   private static Outputs read(
       Request req,
       boolean file,
+      JsonNode cap,
       Config c,
       Message in,
       NodeHost<Config> host,
@@ -350,7 +352,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       if (file) {
         get.asAttachment();
       }
-      try (KitAnswer a = http.send(get)) {
+      try (KitAnswer a = send(http, get, file, cap)) {
         String type = a.contentType() == null ? "" : a.contentType();
         if (file && !type.toLowerCase(java.util.Locale.ROOT).contains("json")) {
           String name = fileName(a.header("Content-Disposition"), req.path());
@@ -367,6 +369,32 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
             Support.write(in, c.resultPath(), j.isMissingNode() ? Support.F.objectNode() : j));
       }
     }
+  }
+
+  /**
+   * Sends a read; a JSON answer over {@link #READ_ANSWER_CAP} is refused in the kit's words and the
+   * way out: a smaller page where SOAR offers one ({@code limit}), else that it offers none.
+   */
+  private static KitAnswer send(KitHttp http, KitRequest get, boolean file, JsonNode cap)
+      throws NodeError {
+    try {
+      return http.send(get);
+    } catch (com.modcron.kit.CallFailed f) {
+      if (file || f.kind() != com.modcron.kit.CallFailed.Kind.TOO_LARGE) {
+        throw f;
+      }
+      throw new NodeError(f.getMessage() + "; " + smallerPage(cap));
+    }
+  }
+
+  /** How to get a read's answer under the cap: a smaller page, if SOAR offers one. */
+  static String smallerPage(JsonNode cap) {
+    for (JsonNode p : cap.path("params")) {
+      if (p.path("name").asString("").equals("limit") && p.path("in").asString("").equals("query")) {
+        return "ask for fewer at once: a smaller limit in Parameters";
+      }
+    }
+    return "SOAR offers no smaller page for this read";
   }
 
   /** Whether SOAR describes a capability's answer as the body itself (a file), not JSON. */
