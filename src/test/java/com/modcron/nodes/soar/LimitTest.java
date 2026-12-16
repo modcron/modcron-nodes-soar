@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
  * one 19 MiB file (just under SOAR's 20 MB), delivered as a result (the files sent leave the
  * result) and kept on the result, two of 19 MiB at once and two of 8 MiB at once, each a result or a refusal
  * in words, never an exit, and one 8 MiB file delivered as a result; and SOAR Action's reads: a
- * bot list just under the read's 4 MiB cap and a 19 MiB file, one alone delivered as a result, two
+ * bot list just under the read's 2 MB cap and a file just under SOAR's 20 MB, one alone delivered as a result, two
  * at once each a result or a refusal in words, never an exit.
  */
 class LimitTest {
