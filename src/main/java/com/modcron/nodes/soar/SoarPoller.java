@@ -4,6 +4,7 @@ import com.modcron.kit.Why;
 import com.modcron.node.AlreadyBeingTriggered;
 import com.modcron.node.ContextFull;
 import com.modcron.node.NodeError;
+import com.modcron.node.Overloaded;
 import com.modcron.node.Registration;
 import com.modcron.node.TriggerDisabled;
 import com.modcron.node.TriggerHost;
@@ -80,7 +81,11 @@ final class SoarPoller {
           + " it is reset or deployed. A poll that works clears the alarm. If the node's context is"
           + " full and the saved place cannot be written, the alarm says so, the place stays where"
           + " it was, the poll does not count towards the five, and the next poll tries again;"
-          + " nothing is sent twice.";
+          + " nothing is sent twice."
+          + " If the flow is backed up, the server makes the poll wait for room or refuses a"
+          + " message; a refusal is told: the alarm says so, the place stays where it was, the poll"
+          + " does not count towards the five, and the next poll tries again. Either way nothing"
+          + " is lost.";
 
   /** What kind of failure a poll had. */
   enum Trouble {
@@ -218,6 +223,9 @@ final class SoarPoller {
       host.log().warn(text + " (triggered by hand)");
       raiseUnlessStale(text);
       throw new NodeError(text, e);
+    } catch (Overloaded e) {
+      busy(e);
+      throw new NodeError("The server is busy: " + Why.of(e), e);
     } catch (Stopped e) {
       throw new NodeError("The trigger was stopped while it polled", e);
     } finally {
@@ -251,6 +259,11 @@ final class SoarPoller {
         host.log().warn(text);
         raiseUnlessStale(text);
       }
+    } catch (Overloaded e) {
+      // Before TriggerDisabled: Overloaded is one. The flow or the memory is short, not stopped.
+      if (!stopped) {
+        busy(e);
+      }
     } catch (TriggerDisabled e) {
       // A disabled trigger refuses; the place is kept and the poll goes on later.
     } catch (Stopped e) {
@@ -259,6 +272,25 @@ final class SoarPoller {
       polling = null;
       lock.unlock();
     }
+  }
+
+  /**
+   * The server refused a message: the flow is backed up or the memory short ({@link Overloaded}).
+   * Like a full context: the alarm names it, the place stays where it was, nothing is counted
+   * towards the stuck rule, and the next poll tries again; the next poll that works clears the
+   * alarm (an alarm the round raised earlier in this poll gives way to it).
+   */
+  private void busy(Overloaded e) {
+    keepAlarm = false;
+    String text = busyText(e);
+    host.log().warn(text);
+    raiseUnlessStale(text);
+  }
+
+  static String busyText(Overloaded e) {
+    return "The server is busy ("
+        + Why.of(e)
+        + "): the trigger's place stays where it was, and the next poll tries again";
   }
 
   /**

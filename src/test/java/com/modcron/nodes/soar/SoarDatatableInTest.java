@@ -229,6 +229,85 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(h.registrationClosed).isTrue();
   }
 
+  /**
+   * A flow that is backed up refuses the row: the poll says so in the log and the alarm, never
+   * fails the trigger, and the next poll after the flow takes messages sends it once and clears the
+   * alarm.
+   */
+  /**
+   * A refusal that comes after the stop (the engine ends a wait for room at a stop with one) is not
+   * a busy flow: no alarm, no line, no failure, nothing sent, and the next start carries on from the
+   * same place.
+   */
+  @Test
+  void aRefusalAfterTheStopRaisesNoAlarm() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var node = new SoarDatatableIn();
+    var h = started(node, "all", "from-now");
+    tick(h);
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    h.beforeRefusal = () -> node.stop(h);
+    h.backedUp = "'t' was stopped while its message waited for room in 'b'; nothing was emitted";
+    tick(h);
+    Thread.interrupted(); // the tick ran on this thread
+    assertThat(h.alarm).isNull();
+    assertThat(h.logLines).noneMatch(l -> l.contains("The server is busy"));
+    assertThat(h.failures).isEmpty();
+    assertThat(h.emitted).isEmpty();
+    h.backedUp = null;
+    h.beforeRefusal = null;
+    new SoarDatatableIn().start(h); // a new start carries on from the saved place
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:2");
+  }
+
+  @Test
+  void aBackedUpFlowRaisesTheAlarmAndLosesNoRow() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    String why = "the inbox of Output out is closed for want of memory";
+    h.backedUp = why;
+    for (int i = 0; i < 6; i++) {
+      tick(h);
+    }
+    String text =
+        "The server is busy ("
+            + why
+            + "): the trigger's place stays where it was, and the next poll tries again";
+    assertThat(h.alarm).isEqualTo(text);
+    assertThat(h.logLines).filteredOn(l -> l.equals("warn: " + text)).hasSize(6);
+    assertThat(h.failures).isEmpty();
+    assertThat(h.emitted).isEmpty();
+    h.backedUp = null;
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:2");
+    assertThat(h.alarm).isNull();
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:2");
+  }
+
+  /** Polled by hand while the flow is backed up: the caller is told, and the alarm is raised. */
+  @Test
+  void aBackedUpFlowFailsAPollByHandInWords() throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var node = new SoarDatatableIn();
+    var h = started(node, "all", "emit-existing");
+    h.backedUp = "the inbox of Output out is closed for want of memory";
+    assertThatThrownBy(() -> node.trigger(h, null))
+        .isInstanceOf(com.modcron.node.NodeError.class)
+        .hasMessage("The server is busy: the inbox of Output out is closed for want of memory");
+    assertThat(h.alarm).startsWith("The server is busy (the inbox of Output out");
+    h.backedUp = null;
+    node.trigger(h, null);
+    assertThat(events(h)).containsExactly("entered:1");
+    assertThat(h.alarm).isNull();
+  }
+
   @Test
   void triggeredByHandItPollsOnceNowAsATickWould() throws Exception {
     serve();
@@ -547,6 +626,30 @@ class SoarDatatableInTest extends SoarTestBase {
     tick(h);
     assertThat(h.alarm).isNull();
     assertThat(events(h)).doesNotContain("left:" + (max + 1));
+  }
+
+  /**
+   * A poll that raised the record-limit alarm and was then refused by a backed-up flow: the busy
+   * alarm takes its place, and the next poll that works without either clears it.
+   */
+  @Test
+  void theBusyAlarmClearsAfterAPollThatAlsoRaisedTheRecordLimit() throws Exception {
+    serve();
+    int max = SoarDatatableIn.MAX_RECORDS;
+    StringBuilder all = new StringBuilder("[");
+    for (int i = 1; i <= max + 3; i++) {
+      all.append(i > 1 ? "," : "").append(row(i, "r", 1));
+    }
+    rows(all + "]");
+    var h = started(new SoarDatatableIn(), "all", "emit-existing");
+    h.backedUp = "the inbox of Output out is closed for want of memory";
+    tick(h); // over the limit (its alarm), then the first row refused (the busy alarm)
+    assertThat(h.alarm).startsWith("The server is busy (");
+    rows("[" + row(1, "r", 1) + "]"); // back under the limit
+    h.backedUp = null;
+    tick(h); // the events the first poll found are sent now, each once
+    assertThat(events(h)).startsWith("entered:1").doesNotHaveDuplicates();
+    assertThat(h.alarm).isNull();
   }
 
   // ------------------------------------------------- outages and the key (the poller rule)
