@@ -83,10 +83,16 @@ class PluginUnloadTest {
     Class<?> client = cl.loadClass("com.modcron.nodes.soar.SoarClient");
     Class<?> sleeper = cl.loadClass("com.modcron.nodes.soar.SoarClient$Sleeper");
     Object noSleep = Proxy.newProxyInstance(cl, new Class<?>[] {sleeper}, (p, m, a) -> null);
+    // a client without a host, made through the plugin loader's own Http (the tests' TestHttp is not
+    // in this loader)
+    var of = cl.loadClass("com.modcron.nodes.soar.Http").getDeclaredMethod("of", java.net.http.HttpClient.Builder.class);
+    of.setAccessible(true);
+    Object http = of.invoke(null, java.net.http.HttpClient.newBuilder());
     var constructor =
-        client.getDeclaredConstructor(String.class, java.time.Duration.class, int.class, sleeper);
+        client.getDeclaredConstructor(
+            java.net.http.HttpClient.class, String.class, java.time.Duration.class, int.class, sleeper);
     constructor.setAccessible(true);
-    Object c = constructor.newInstance(base, java.time.Duration.ofSeconds(5), 1, noSleep);
+    Object c = constructor.newInstance(http, base, java.time.Duration.ofSeconds(5), 1, noSleep);
     var raw =
         client.getDeclaredMethod(
             "raw",

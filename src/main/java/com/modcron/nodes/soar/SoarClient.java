@@ -61,11 +61,6 @@ final class SoarClient {
   private final int maxTries;
   private final Sleeper sleeper;
 
-  /** For tests: the JDK's default client, no host. */
-  SoarClient(String base, Duration timeout, int maxTries, Sleeper sleeper) {
-    this(Http.plain(), base, timeout, maxTries, sleeper);
-  }
-
   /** Over {@code http}: the server's outbound path (see {@link Http}). */
   SoarClient(HttpClient http, String base, Duration timeout, int maxTries, Sleeper sleeper) {
     this.http = http;

@@ -137,7 +137,7 @@ class SoarRequestTest extends SoarTestBase {
 
   @Test
   void theClientChecksEveryAddress() throws Exception {
-    var c = new SoarClient(soar.base() + "/soar", java.time.Duration.ofSeconds(5), 1, m -> {});
+    var c = new SoarClient(TestHttp.plain(), soar.base() + "/soar", java.time.Duration.ofSeconds(5), 1, m -> {});
     String hostPort = soar.base().substring("http://".length());
     for (String bad :
         new String[] {

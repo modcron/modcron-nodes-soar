@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 class SoarClientTest extends SoarTestBase {
   SoarClient client(List<Long> waits) {
-    return new SoarClient(soar.base(), java.time.Duration.ofSeconds(5), 4, waits::add);
+    return new SoarClient(TestHttp.plain(), soar.base(), java.time.Duration.ofSeconds(5), 4, waits::add);
   }
 
   void freshSoar() {
@@ -87,7 +87,7 @@ class SoarClientTest extends SoarTestBase {
 
   @Test
   void aSecretInThePathNeverReachesAnErrorMessage() throws Exception {
-    var c = new SoarClient("http://127.0.0.1:1", java.time.Duration.ofSeconds(2), 1, ms -> {});
+    var c = new SoarClient(TestHttp.plain(), "http://127.0.0.1:1", java.time.Duration.ofSeconds(2), 1, ms -> {});
     assertThatThrownBy(() -> c.call("POST", "/api/hooks/g/SECRETINPATH", null, null, null))
         .isInstanceOf(com.modcron.node.NodeError.class)
         .satisfies(e -> assertThat(e.getMessage() + e.getCause()).doesNotContain("SECRETINPATH"));
@@ -129,7 +129,7 @@ class SoarClientTest extends SoarTestBase {
   @Test
   void pathOfAcceptsOnlyAddressesUnderTheService() throws Exception {
     var c =
-        new SoarClient("https://soar.example/base", java.time.Duration.ofSeconds(5), 4, w -> {});
+        new SoarClient(TestHttp.plain(), "https://soar.example/base", java.time.Duration.ofSeconds(5), 4, w -> {});
     assertThat(c.pathOf("https://soar.example/base/api/remote/v1/files/f812"))
         .isEqualTo("/api/remote/v1/files/f812");
     assertThat(c.pathOf("https://SOAR.example:443/base/api/remote/v1/files/f1?x=1"))
@@ -296,6 +296,7 @@ class SoarClientTest extends SoarTestBase {
           });
       var client =
           new SoarClient(
+              TestHttp.plain(),
               "http://127.0.0.1:" + server.getLocalPort(),
               java.time.Duration.ofSeconds(1),
               5,
@@ -345,7 +346,7 @@ class SoarClientTest extends SoarTestBase {
   @Test
   void aDotSegmentWithASemicolonCannotLeaveTheBasePath() {
     var c =
-        new SoarClient("https://soar.example/soar", java.time.Duration.ofSeconds(5), 1, w -> {});
+        new SoarClient(TestHttp.plain(), "https://soar.example/soar", java.time.Duration.ofSeconds(5), 1, w -> {});
     for (String path : List.of("/..;/admin", "/api/..;jsessionid=1/..;/admin", "/./;/x")) {
       assertThatThrownBy(() -> c.raw("GET", path, java.util.Map.of(), null, null, null))
           .as(path)

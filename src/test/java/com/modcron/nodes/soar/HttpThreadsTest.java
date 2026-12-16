@@ -37,6 +37,7 @@ class HttpThreadsTest {
     try {
       var client =
           new SoarClient(
+              TestHttp.plain(),
               "http://127.0.0.1:" + server.getAddress().getPort(),
               Duration.ofSeconds(30),
               1,
