@@ -335,8 +335,8 @@ class SoarIntegrationGroupAndActionTest {
     h.send("{}");
     assertThat(h.nextError().error().what())
         .isEqualTo(
-            "The answer from SOAR is larger than 2 MB, the most this node reads; ask for fewer at"
-                + " once: a smaller limit in Parameters");
+            "The answer from SOAR is larger than 2 MB, the most this node reads. Ask for fewer:"
+                + " set a smaller limit in Parameters.");
   }
 
   @Test
@@ -346,8 +346,8 @@ class SoarIntegrationGroupAndActionTest {
     h.send("{}");
     assertThat(h.nextError().error().what())
         .isEqualTo(
-            "The answer from SOAR is larger than 2 MB, the most this node reads; SOAR offers no"
-                + " smaller page for this read");
+            "The answer from SOAR is larger than 2 MB, the most this node reads. SOAR offers no"
+                + " smaller page for this read.");
   }
 
   /** A JSON answer one byte over a read's cap. */

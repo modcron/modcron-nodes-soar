@@ -383,18 +383,20 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       if (file || f.kind() != com.modcron.kit.CallFailed.Kind.TOO_LARGE) {
         throw f;
       }
-      throw new NodeError(f.getMessage() + "; " + smallerPage(cap));
+      throw new NodeError(f.getMessage() + ". " + smallerPage(cap));
     }
   }
 
   /** How to get a read's answer under the cap: a smaller page, if SOAR offers one. */
   static String smallerPage(JsonNode cap) {
     for (JsonNode p : cap.path("params")) {
-      if (p.path("name").asString("").equals("limit") && p.path("in").asString("").equals("query")) {
-        return "ask for fewer at once: a smaller limit in Parameters";
+      if (p.path("name").asString("").equals("limit")
+          && LiveLists.where(p, true).equals("query")) {
+        // the field's label in the Parameters form is SOAR's own name for it
+        return "Ask for fewer: set a smaller limit in Parameters.";
       }
     }
-    return "SOAR offers no smaller page for this read";
+    return "SOAR offers no smaller page for this read.";
   }
 
   /** Whether SOAR describes a capability's answer as the body itself (a file), not JSON. */
