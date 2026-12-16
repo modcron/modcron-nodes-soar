@@ -350,6 +350,40 @@ class SoarIntegrationGroupAndActionTest {
                 + " smaller page for this read.");
   }
 
+  @Test
+  void aReadThatFailsForAnotherReasonSaysItsOwnWordsWithoutTheAdvice() {
+    String path = Recorded.API + "/bots/demo-bot/messages";
+    soar.on("GET", path, Reply.json(404, "{\"ok\":false,\"error\":\"no such bot\"}"));
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "bot.messages");
+    c.put("bot", "demo-bot");
+    c.put("params", Map.of("sender", "demo-user", "limit", 500));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .contains("no such bot")
+        .doesNotContain("Ask for fewer")
+        .doesNotContain("smaller page");
+  }
+
+  @Test
+  void aFileReadRefusedAsTooLargeSaysItsOwnWordsWithoutTheAdvice() {
+    byte[] big = new byte[(int) Integration.MAX_FILE + 1];
+    soar.on(
+        "GET",
+        Recorded.API + "/files/f14",
+        new Reply(200, big, Map.of("Content-Type", "application/octet-stream")));
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "instance.file");
+    c.put("params", Map.of("fileId", "f14"));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .contains("as an attachment")
+        .doesNotContain("Ask for fewer")
+        .doesNotContain("smaller page");
+  }
+
   /** A JSON answer one byte over a read's cap. */
   static Reply overTheCap() {
     byte[] b = new byte[(int) SoarIntegrationAction.READ_ANSWER_CAP + 1];
