@@ -116,7 +116,7 @@ public final class TwoBotsAtTheLimit {
     try (SmallServer server =
         SmallServer.start(
             SoarIntegrationBot.class, SoarIntegrationService.class, Once.class, Words.class)) {
-      System.out.println("Working memory: " + (server.workBytes() >> 20) + " MiB");
+      System.out.println("Working memory: " + (server.workBytes() >> 20) + " MB");
       server.service(
           "soar",
           new SoarIntegrationService("http://127.0.0.1:" + soar.getAddress().getPort(), Recorded.KEY));
