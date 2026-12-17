@@ -35,6 +35,7 @@ class CatalogueTest {
     }
     assertThat(types).hasSize(10);
     for (NodeTypeInfo t : types) {
+      assertThat(t.category()).as(t.id()).isEqualTo("soar");
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
       assertThat(t.fields()).as(t.id() + " fields").isNotEmpty();
