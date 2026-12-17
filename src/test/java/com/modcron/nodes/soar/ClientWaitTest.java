@@ -65,7 +65,7 @@ class ClientWaitTest extends SoarTestBase {
   /**
    * A disabled trigger is stopped, also while a poll waits on SOAR: the stop interrupts it,
    * so no thread of the old listener waits on for the call's own time limit (the next listener, at
-   * an enable, polls at once beside it). Fails without the interrupt.
+   * a deploy, polls at once beside it). Fails without the interrupt.
    */
   @Test
   void aTriggerStoppedWhileASoarCallIsUnansweredEndsItsPollAtOnce() throws Exception {

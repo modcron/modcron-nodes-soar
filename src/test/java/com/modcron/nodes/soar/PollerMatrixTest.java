@@ -125,6 +125,7 @@ class PollerMatrixTest {
               .secret("key", "KEY-123")
               .startingAt(T0)
               .start()) {
+        h.advance(Duration.ZERO); // the poll at start: a tick due at once
         awaitPlace(h);
         PollTicks.awaitFirstPollOver(h); // or the first tick below is skipped, a poll still running
         rows[0] = "[" + row(1) + "," + row(2) + "]"; // a new record is waiting
@@ -205,6 +206,63 @@ class PollerMatrixTest {
             false));
     cases.add(new Case("disabled while a record arrives", Expect.DISABLED, null, true));
     return cases;
+  }
+
+  /**
+   * The poll at start is a tick of the engine's schedule (inside the engine's call into the node),
+   * not a thread of its own: the harness runs a tick due at once only at an advance. After an
+   * enable the first poll comes one interval later, never at once; a server start polls at once.
+   * Nothing is lost or sent twice across them.
+   */
+  @Test
+  void thePollAtStartIsATickAndAfterAnEnableTheFirstPollComesOneIntervalLater() throws Exception {
+    String[] rows = {"[" + row(1) + "]"};
+    try (FakeSoar soar = new FakeSoar()) {
+      soar.on(
+          "GET",
+          ROWS,
+          s -> {
+            var all = FakeSoar.J.readTree(rows[0]);
+            return Reply.ok(
+                "{\"table\":\"tasks\",\"total\":" + all.size() + ",\"rows\":" + rows[0] + "}");
+          });
+      try (NodeHarness h =
+          NodeHarness.of(TSoarDatatableIn.class)
+              .config(
+                  Map.of(
+                      "service", "soar",
+                      "table", "tasks",
+                      "secret", "key",
+                      "events", "all",
+                      "intervalSeconds", 60,
+                      "firstRun", "from-now"))
+              .service("soar", new SoarService(soar.base()))
+              .secret("key", "KEY-123")
+              .startingAt(T0)
+              .start()) {
+        Thread.sleep(300);
+        assertThat(soar.requests("GET", ROWS)).as("no poll outside the engine's ticks").isEmpty();
+        h.advance(Duration.ZERO);
+        settle(h);
+        assertThat(soar.requests("GET", ROWS)).as("the first run, in the tick").hasSize(1);
+        h.disable();
+        rows[0] = "[" + row(1) + "," + row(2) + "]"; // a new record is waiting
+        h.enable();
+        h.advance(Duration.ZERO);
+        h.advance(Duration.ofSeconds(59));
+        settle(h);
+        assertThat(soar.requests("GET", ROWS)).as("no poll before an interval").hasSize(1);
+        h.advance(Duration.ofSeconds(1));
+        settle(h);
+        assertThat(soar.requests("GET", ROWS)).hasSize(2);
+        h.restart(); // a server start: at once
+        h.advance(Duration.ZERO);
+        settle(h);
+        assertThat(soar.requests("GET", ROWS)).hasSize(3);
+        assertThat(h.received("out").stream().map(m -> String.valueOf(m.payload().path("#"))))
+            .containsExactly("2");
+      }
+    }
   }
 
   @Test

@@ -89,6 +89,7 @@ class ContextFullTest {
               .startingAt(T0)
               .contextBytes(64 * 1024)
               .start()) {
+        h.advance(Duration.ZERO); // the poll at start: a tick due at once
         PollerMatrixTest.awaitPlace(h);
         PollTicks.awaitFirstPollOver(h);
         JsonNode placeBefore = h.context(Context.Level.NODE).get(SoarDatatableIn.STATE_KEY);

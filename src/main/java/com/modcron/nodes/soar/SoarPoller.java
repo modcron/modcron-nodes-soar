@@ -15,8 +15,11 @@ import tools.jackson.databind.JsonNode;
  * Calls a round on an interval and handles what goes wrong the same way for every SOAR trigger. The
  * round keeps its own place (a cursor in the node context).
  *
- * <p>Rules: a poll does nothing if the one before is still running; a disabled trigger is stopped
- * and keeps its place; enabling starts a new poller, which polls at once from it. A failure is one
+ * <p>Rules: every poll is a tick of the engine's schedule, the poll at start too (so it runs
+ * inside the engine's call into the node); a poll does nothing if the one before is still running;
+ * a disabled trigger is stopped and keeps its place; enabling starts a new poller, which polls from
+ * it one interval after the enable (the engine gives a schedule started by an enable its next run
+ * on its beat, never one at once); a server start or a deploy polls at once. A failure is one
  * of three kinds ({@link #trouble}):
  *
  * <ul>
@@ -43,7 +46,7 @@ final class SoarPoller {
   /** The shortest interval a trigger may poll at. */
   static final int MIN_INTERVAL_SECONDS = 5;
 
-  /** False in tests, which call the tick themselves. */
+  /** False in tests, which call the tick themselves: the first tick is then an interval on. */
   static volatile boolean immediate = true;
 
   private final TriggerHost<?> host;
@@ -62,7 +65,9 @@ final class SoarPoller {
 
   /** How a SOAR trigger handles failed polls, for the node descriptions. */
   static final String FAILURES_HELP =
-      " Enabling a poller polls at once and catches up from where it stopped. A trigger has no"
+      " A poller polls at once when the server starts or the flow is deployed. Enabled again, it"
+          + " polls one interval after the enable and catches up from where it stopped. A trigger"
+          + " has no"
           + " error output: a failed poll is written to the node log and tried again. While SOAR"
           + " cannot be reached (no connection, a timeout, throttling, any 5xx) it keeps trying,"
           + " waiting longer each time but at most 15 minutes; meanwhile the node's alarm is"
@@ -121,25 +126,28 @@ final class SoarPoller {
   void start() {
     int seconds = Math.max(MIN_INTERVAL_SECONDS, intervalSeconds);
     every = Duration.ofSeconds(seconds);
-    registration = host.schedule().every(Duration.ofSeconds(seconds), run -> poll());
-    if (immediate) {
-      Thread.ofVirtual().start(this::poll);
-    }
+    // The first tick at once (the last run one interval ago), so the poll at start is a tick like
+    // the others; after an enable the engine gives it on the schedule's beat instead. A tick due at
+    // once from inside start() waits until start() has returned.
+    registration =
+        host.schedule().every(every, immediate ? host.now().minus(every) : null, run -> poll());
   }
 
   void stop() {
     stopped = true;
     stopping.countDown();
-    if (registration != null) {
-      registration.close();
-      registration = null;
-    }
-    // A poll under way (a tick's, or the one at start) is waiting on SOAR: the engine does not end
-    // it, so a stop (a disable, a reset, a deploy) interrupts it, which ends its call. It checks
-    // `stopped` before reporting anything, and a stopped listener's host refuses what is left.
+    // A poll under way (a tick's, the one at start too) is waiting on SOAR or for room in an emit:
+    // the engine does not end it, so a stop (a disable, a reset, a deploy) interrupts it, which
+    // ends its call. It checks `stopped` before reporting anything, and a stopped listener's host
+    // refuses what is left. The poll first, then the schedule (the engine has
+    // closed it before a stop already: the order is only a precaution).
     Thread t = polling;
     if (t != null && t != Thread.currentThread()) {
       t.interrupt();
+    }
+    if (registration != null) {
+      registration.close();
+      registration = null;
     }
   }
 

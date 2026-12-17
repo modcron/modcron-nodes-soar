@@ -14,8 +14,8 @@ import java.util.function.Consumer;
  * A tick that finds a poll running is skipped (one worker, no parallel polls: the product is
  * right), so a test must not move the clock while the poll at start, or the tick before, is still
  * finishing. A tick is over when its consumer returns: its poll has then released its lock. The
- * poll at start has no such end, but a poll by hand takes the same lock and is refused while it is
- * held ({@link #awaitFirstPollOver}).
+ * poll at start is a tick too (due at once); a poll by hand takes the same lock and is refused
+ * while it is held ({@link #awaitFirstPollOver}).
  */
 final class PollTicks {
   private PollTicks() {}

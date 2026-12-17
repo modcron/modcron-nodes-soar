@@ -62,6 +62,32 @@ class SoarDatatableInTest extends SoarTestBase {
   }
 
   @Test
+  void aStartOnTheSavedPlaceOfTheReleasedVersionPollsAtOnceInATickWithNothingLostOrTwice()
+      throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "]");
+    var released = new SoarDatatableIn();
+    var h = started(released, "all", "from-now");
+    tick(h); // the first run: the node context as the released version saved it
+    released.stop(h);
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    SoarPoller.immediate = true;
+    var upgraded = new SoarDatatableIn(); // the new code, started on that context
+    upgraded.start(h);
+    // On a tick of the engine's schedule, counted from a last run one interval ago: due at once.
+    assertThat(h.lastRun.plus(h.every)).isBeforeOrEqualTo(h.now());
+    long end = System.currentTimeMillis() + 5000;
+    while (h.emitted.isEmpty() && System.currentTimeMillis() < end) {
+      Thread.sleep(20);
+    }
+    Thread.sleep(100);
+    tick(h); // and on: nothing again
+    upgraded.stop(h);
+    assertThat(events(h)).containsExactly("entered:2");
+    assertThat(h.failures).isEmpty();
+  }
+
+  @Test
   void fromNowThenEnteredChangedAndLeft() throws Exception {
     serve();
     rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
