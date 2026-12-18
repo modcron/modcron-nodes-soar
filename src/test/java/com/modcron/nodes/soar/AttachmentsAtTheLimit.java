@@ -82,7 +82,14 @@ public final class AttachmentsAtTheLimit {
     @Override
     public Outputs onMessage(Message in, NodeHost<Config> host) {
       String what = in.error() == null ? "(no error)" : in.error().what();
-      return Outputs.to("out", in.withPayload(host.json().objectNode().put("refused", what)));
+      // The engine's own refusal of the node's result onward leaves with its payload swapped for
+      // a note that it was not kept (payloadNotKept); an error of the node's own leaves with the
+      // message the node was given.
+      boolean onward = in.payload() != null && in.payload().has("payloadNotKept");
+      return Outputs.to(
+          "out",
+          in.withPayload(
+              host.json().objectNode().put("refused", what).put("onward", onward)));
     }
   }
 
@@ -179,8 +186,10 @@ public final class AttachmentsAtTheLimit {
           String w = a.payload().path("refused").asString("");
           // The engine's own refusal of the node's result onward (the result carries the
           // Modcron message's attachment, too large for the inboxes at this heap) is the
-          // engine's words, not the node's; any error of the node's must say it.
-          boolean onward = w.startsWith("refused: the server is low on memory");
+          // engine's words, not the node's: it is told by the note it carries (the payload was
+          // not kept), not by its words, which are the engine's to change. Any error of the
+          // node's must say it.
+          boolean onward = a.payload().path("onward").asBoolean(false);
           if (!w.isEmpty() && !onward && !w.contains("may or may not")) {
             System.out.println("A delivered send ended as an error that does not say so: " + w);
             ok = false;
