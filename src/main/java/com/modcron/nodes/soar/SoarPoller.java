@@ -336,12 +336,15 @@ final class SoarPoller {
         default -> s.status() == 429 || s.status() >= 500 ? Trouble.UNREACHABLE : Trouble.STUCK;
       };
     }
-    String m = e.getMessage() == null ? "" : e.getMessage();
-    return m.startsWith("Could not connect to SOAR")
-            || m.startsWith("SOAR did not answer within")
-            || m.startsWith("The call to SOAR failed")
-        ? Trouble.UNREACHABLE
-        : Trouble.STUCK;
+    // A call that could not be made or lost its answer is kept as the cause of the error the
+    // client throws: the kind of failure is read from that, not from how its words begin.
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof SoarClient.Unsent || t instanceof SoarClient.Lost) {
+        return Trouble.UNREACHABLE;
+      }
+      if (t.getCause() == t) break;
+    }
+    return Trouble.STUCK;
   }
 
   /** SOAR answered: an outage, if there was one, is over. */

@@ -176,7 +176,7 @@ final class SoarClient {
         if (more && retryInTime(deadline, waitMillis(null, attempt))) {
           continue;
         }
-        throw new NodeError(Why.of(e) + givenUp(more));
+        throw new NodeError(Why.of(e) + givenUp(more), e);
       } catch (Lost e) {
         // The call may have been acted on: only one that is safe to repeat is sent again.
         boolean more = repeatable && attempt < maxTries;
@@ -184,7 +184,7 @@ final class SoarClient {
           mayHaveHappened = true;
           continue;
         }
-        throw new NodeError(Why.of(e) + unknown(repeatable) + givenUp(more));
+        throw new NodeError(Why.of(e) + unknown(repeatable) + givenUp(more), e);
       }
       int status = r.status();
       if (status >= 200 && status < 300) {
