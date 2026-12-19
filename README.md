@@ -23,7 +23,7 @@ SOAR 1.1.0 has an **integration API** (`/api/integrations/v1`): an admin connect
 **Errors, in words**, to the error output:
 - **401:** "SOAR refused the integration key (wrong, revoked or expired): make a new key in SOAR → Settings → Modcron";
 - **403** naming a capability: "SOAR has switched off '<title>' for this integration: turn it on in SOAR → Settings → Modcron" (the title from SOAR's list of capabilities; one this plugin does not know is named by its id);
-- **403 without** a capability: SOAR won't let the sender do it (not a member of the group, a bot in an announce group, the bot's inbound list): "SOAR won't let '<sender>' post in '<group>': <SOAR's words>" (for a bot, "… send to '<bot>' …"); no alarm, as it is about that message;
+- **403 without** a capability: SOAR will not let the sender do it (not a member of the group, a bot in an announce group, the bot's inbound list): "SOAR will not let '<sender>' post in '<group>': <SOAR's words>" (for a bot, "… send to '<bot>' …"); no alarm, as it is about that message;
 - **a web page** in place of SOAR's JSON (a proxy's error page, a wrong address; `Content-Type` HTML or XHTML, or, with no type saying JSON or XML, a body starting with a tag other than `<?xml`): "SOAR's address answered with a web page, not SOAR (HTTP 502, 3,412 bytes): check the address". The plugin kit says it for an error status, the node for a page answered with 2xx; the page itself never appears in an error, an alarm or the log;
 - anything else with SOAR's own words, `SOAR answered <status>: <error>`; SOAR out of reach as the kit says it ("Could not reach SOAR: … (nothing was sent)"). A refused key, a switched-off capability and SOAR out of reach also raise the node's alarm; the next call that works ends it.
 

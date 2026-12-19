@@ -37,7 +37,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " message is never sent twice: once the call may have reached SOAR it is not"
             + " repeated, and its error says it may or may not have been sent. Errors go to the"
             + " error output in words: a refused integration key (401), a capability SOAR has"
-            + " switched off (403, named), a sender SOAR won't let post there (403: not a member, or"
+            + " switched off (403, named), a sender SOAR will not let post there (403: not a member, or"
             + " a bot in an announce group, with SOAR's words), SOAR's own words for the rest"
             + " (400, 404, 429 after its waits), and SOAR out of reach. The key never appears in a"
             + " message, an error or the log. When the node starts it reads SOAR's capabilities: the log names SOAR's"

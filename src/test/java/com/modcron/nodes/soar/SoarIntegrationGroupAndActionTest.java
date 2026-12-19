@@ -147,7 +147,7 @@ class SoarIntegrationGroupAndActionTest {
       SoarIntegrationBotTest.awaitLog(h, "capabilities enabled");
       h.send(inFor(fixture));
       String what = h.nextError().error().what();
-      assertThat(what).as(fixture).startsWith("SOAR won't let 'demo-bot' post in '" + group + "': ");
+      assertThat(what).as(fixture).startsWith("SOAR will not let 'demo-bot' post in '" + group + "': ");
       assertThat(what).as(fixture).doesNotContain("switched off");
       assertThat(h.alarm()).as(fixture + ": about this message, not the node").isNull();
       h.close();

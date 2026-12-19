@@ -454,7 +454,7 @@ final class Integration {
       } catch (RuntimeException notJson) {
         // no words of SOAR's then
       }
-      return new NodeError("SOAR won't let " + what + (said.isBlank() ? "" : ": " + said));
+      return new NodeError("SOAR will not let " + what + (said.isBlank() ? "" : ": " + said));
     }
     return e;
   }

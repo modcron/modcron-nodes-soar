@@ -50,7 +50,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " host is not waited for: the result says so in note, with timedOut false. A"
             + " message is never sent twice: once the call may have reached SOAR it is not repeated, and its error says it may or may not have"
             + " been sent. Errors go to the error output in words: a refused integration key"
-            + " (401), a capability SOAR has switched off (403, named), a sender SOAR won't let send"
+            + " (401), a capability SOAR has switched off (403, named), a sender SOAR will not let send"
             + " to the bot (403, with SOAR's words), SOAR's own words for the rest (400, 404, 409,"
             + " 429 after its waits), and SOAR out of reach. The key never"
             + " appears in a message, an error or the log. When the node starts it reads SOAR's"
