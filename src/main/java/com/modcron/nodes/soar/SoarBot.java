@@ -330,38 +330,34 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
     ArrayNode list = result.putArray("replies");
     List<String> texts = new ArrayList<>();
     Set<String> taken = new HashSet<>(in.attachments().keySet());
-    for (JsonNode r : replies.values()) {
-      ObjectNode reply = list.addObject();
-      reply.put("seq", r.path("seq").asLong());
-      reply.put("from", r.path("from").asString(""));
-      reply.put("text", r.path("text").asString(""));
-      reply.set(
-          "sentAt", r.path("sentAt").isMissingNode() ? Support.F.nullNode() : r.get("sentAt"));
-      ArrayNode files = reply.putArray("attachments");
-      for (JsonNode a : r.path("attachments")) {
-        ObjectNode f = a.isObject() ? ((ObjectNode) a).deepCopy() : Support.F.objectNode();
-        if (Boolean.TRUE.equals(c.downloadAttachments()) && f.path("url").isString()) {
-          String name = unique(f.path("name").asString("file"), taken);
-          SoarClient.Raw raw =
-              s.raw(
-                  "GET",
-                  s.pathOf(f.path("url").asString()),
-                  null,
-                  null,
-                  null,
-                  key,
-                  SoarClient.MAX_DOWNLOAD_BYTES);
-          String type =
-              f.path("mimeType").isString()
-                  ? f.path("mimeType").asString()
-                  : raw.headers().getOrDefault("content-type", "application/octet-stream");
-          out = out.withAttachment(name, type, raw.body());
-          f.put("attachment", name);
+    // Each reply file is read into room reserved for it first; working memory bounds them all.
+    try (Downloads downloads =
+        new Downloads(host.memory(), host.simulating())) {
+      for (JsonNode r : replies.values()) {
+        ObjectNode reply = list.addObject();
+        reply.put("seq", r.path("seq").asLong());
+        reply.put("from", r.path("from").asString(""));
+        reply.put("text", r.path("text").asString(""));
+        reply.set(
+            "sentAt", r.path("sentAt").isMissingNode() ? Support.F.nullNode() : r.get("sentAt"));
+        ArrayNode files = reply.putArray("attachments");
+        for (JsonNode a : r.path("attachments")) {
+          ObjectNode f = a.isObject() ? ((ObjectNode) a).deepCopy() : Support.F.objectNode();
+          if (Boolean.TRUE.equals(c.downloadAttachments()) && f.path("url").isString()) {
+            String name = unique(f.path("name").asString("file"), taken);
+            SoarClient.Raw raw = s.download(s.pathOf(f.path("url").asString()), key, downloads);
+            String type =
+                f.path("mimeType").isString()
+                    ? f.path("mimeType").asString()
+                    : raw.headers().getOrDefault("content-type", "application/octet-stream");
+            out = downloads.attach(out, name, type, raw.body());
+            f.put("attachment", name);
+          }
+          files.add(f);
         }
-        files.add(f);
-      }
-      if (!reply.path("text").asString().isEmpty()) {
-        texts.add(reply.path("text").asString());
+        if (!reply.path("text").asString().isEmpty()) {
+          texts.add(reply.path("text").asString());
+        }
       }
     }
     result.put("text", String.join("\n\n", texts));

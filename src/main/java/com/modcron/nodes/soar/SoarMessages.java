@@ -166,31 +166,30 @@ public class SoarMessages implements ProcessNode<SoarMessages.Config> {
           String id = Support.required(c.fileId(), in, "file id");
           String secret = SoarClients.secret(host, c.secret(), "webhook secret");
           String name = Support.text(c.name(), in);
-          SoarClient.Raw raw =
-              s.raw(
-                  "GET",
-                  "/api/hooks/"
-                      + Support.enc(group)
-                      + "/"
-                      + Support.enc(secret)
-                      + "/files/"
-                      + Support.enc(id),
-                  null,
-                  null,
-                  null,
-                  null,
-                  SoarClient.MAX_DOWNLOAD_BYTES);
-          String type = raw.headers().getOrDefault("content-type", "application/octet-stream");
-          String attachment = name.isEmpty() ? id : name;
-          ObjectNode result = Support.F.objectNode();
-          result.put("ok", true);
-          result.put("name", attachment);
-          result.put("contentType", type);
-          result.put("size", raw.body().length);
-          return Outputs.to(
-              "out",
-              Support.write(
-                  in.withAttachment(attachment, type, raw.body()), c.resultPath(), result));
+          try (Downloads files =
+              new Downloads(host.memory(), host.simulating())) {
+            SoarClient.Raw raw =
+                s.download(
+                    "/api/hooks/"
+                        + Support.enc(group)
+                        + "/"
+                        + Support.enc(secret)
+                        + "/files/"
+                        + Support.enc(id),
+                    null,
+                    files);
+            String type = raw.headers().getOrDefault("content-type", "application/octet-stream");
+            String attachment = name.isEmpty() ? id : name;
+            ObjectNode result = Support.F.objectNode();
+            result.put("ok", true);
+            result.put("name", attachment);
+            result.put("contentType", type);
+            result.put("size", raw.body().length);
+            return Outputs.to(
+                "out",
+                Support.write(
+                    files.attach(in, attachment, type, raw.body()), c.resultPath(), result));
+          }
         }
         default -> {
           boolean toBot = op.equals("send-to-bot");

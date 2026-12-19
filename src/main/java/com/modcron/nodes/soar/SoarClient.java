@@ -140,6 +140,15 @@ final class SoarClient {
   }
 
   /**
+   * A file, read under working memory into {@code into} (see {@link Downloads}): its body is held
+   * there until {@link Downloads#attach} puts it on the message. At most {@link
+   * #MAX_DOWNLOAD_BYTES}; tries as any GET.
+   */
+  Raw download(String path, String bearer, Downloads into) throws SoarException, NodeError {
+    return raw("GET", path, null, null, null, bearer, MAX_DOWNLOAD_BYTES, true, into);
+  }
+
+  /**
    * As above, and {@code repeatable}: whether a try that may have been carried out (a lost
    * connection, a 502, 503 or 504) may be sent again.
    */
@@ -152,6 +161,21 @@ final class SoarClient {
       String bearer,
       long maxBytes,
       boolean repeatable)
+      throws SoarException, NodeError {
+    return raw(method, path, query, body, contentType, bearer, maxBytes, repeatable, null);
+  }
+
+  /** As above; a 2xx body is read into {@code into} when it is not null. */
+  private Raw raw(
+      String method,
+      String path,
+      Map<String, String> query,
+      byte[] body,
+      String contentType,
+      String bearer,
+      long maxBytes,
+      boolean repeatable,
+      Downloads into)
       throws SoarException, NodeError {
     if (!path.startsWith("/") || path.startsWith("//") || path.contains("://")) {
       // Secrets are only ever sent to the SOAR server's own address.
@@ -169,7 +193,7 @@ final class SoarClient {
         limit = Duration.ofSeconds(1);
       }
       try {
-        r = once(method, path, query, body, contentType, bearer, maxBytes, limit);
+        r = once(method, path, query, body, contentType, bearer, maxBytes, limit, into);
       } catch (Unsent e) {
         // Nothing was sent, so trying again cannot repeat anything.
         boolean more = attempt < maxTries;
@@ -315,7 +339,7 @@ final class SoarClient {
       String bearer,
       long maxBytes)
       throws NodeError, Unsent, Lost {
-    return once(method, path, query, body, contentType, bearer, maxBytes, timeout);
+    return once(method, path, query, body, contentType, bearer, maxBytes, timeout, null);
   }
 
   private Raw once(
@@ -326,7 +350,8 @@ final class SoarClient {
       String contentType,
       String bearer,
       long maxBytes,
-      Duration limit)
+      Duration limit,
+      Downloads into)
       throws NodeError, Unsent, Lost {
     if (!path.startsWith("/") || path.startsWith("//") || path.contains("://")) {
       // Secrets are only ever sent to the SOAR server's own address.
@@ -354,13 +379,27 @@ final class SoarClient {
               ? HttpRequest.BodyPublishers.noBody()
               : HttpRequest.BodyPublishers.ofByteArray(body));
       response = http.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
-      data = read(response.body(), maxBytes);
+      int status = response.statusCode();
+      if (into == null) {
+        data = read(response.body(), maxBytes);
+      } else if (status >= 200 && status < 300) {
+        // A file: room for it is reserved before it is read, and it is read into that room.
+        try (java.io.InputStream in = response.body()) {
+          data = into.read(in, response.headers().firstValueAsLong("content-length").orElse(-1),
+              maxBytes, limit);
+        }
+      } else {
+        // SOAR's error answer, never a file: read as a JSON answer is.
+        data = read(response.body(), MAX_ANSWER_BYTES);
+      }
     } catch (IllegalArgumentException e) {
       throw new NodeError("The SOAR address or path is not valid");
     } catch (java.net.http.HttpConnectTimeoutException e) {
       throw new Unsent("Could not connect to SOAR within 10 seconds");
     } catch (java.net.http.HttpTimeoutException e) {
       throw new Lost("SOAR did not answer within " + limit.toSeconds() + " seconds");
+    } catch (Downloads.AnswerEnded e) {
+      throw new Lost(e.getMessage());
     } catch (IOException e) {
       if (e.getClass() == IOException.class && e.getCause() != null && e.getMessage() != null) {
         // the server's own words (the outbound proxy refused, or the certificate is not trusted)
