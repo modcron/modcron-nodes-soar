@@ -107,7 +107,7 @@ public final class AttachmentsAtTheLimit {
     boolean keep = args.length > 3 && Boolean.parseBoolean(args[3]);
     System.out.println(
         "Heap: " + (Runtime.getRuntime().maxMemory() >> 20) + " MB; " + bots.size() + " x " + mib
-            + " MiB");
+            + " MB");
     byte[] capabilities = Recorded.bytes("capabilities.json");
     byte[] sent = FakeSoar.J.writeValueAsBytes(Recorded.body("bot-message-send"));
     long whole = Integration.base64Length((long) mib << 20);

@@ -747,7 +747,7 @@ final class Integration {
                 + a.name()
                 + " is "
                 + String.format(java.util.Locale.ROOT, "%.1f", a.size() / 1048576.0)
-                + " MiB, more than SOAR's limit of 20 MB a file");
+                + " MB, more than SOAR's limit of 20 MB a file");
       }
     }
   }

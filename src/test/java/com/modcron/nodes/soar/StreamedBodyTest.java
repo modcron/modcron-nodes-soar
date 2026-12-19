@@ -118,7 +118,7 @@ class StreamedBodyTest {
         h.send(h.message("{}").withAttachment("big.bin", "a/b", new byte[(20 << 20) + 1]));
         assertThat(h.nextError().error().what())
             .isEqualTo(
-                "Not sent: the attachment big.bin is 20.0 MiB, more than SOAR's limit of 20 MB a"
+                "Not sent: the attachment big.bin is 20.0 MB, more than SOAR's limit of 20 MB a"
                     + " file");
         assertThat(soar.requests("POST", Recorded.API + "/bots/demo-bot/messages")).isEmpty();
       }
