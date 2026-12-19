@@ -82,15 +82,14 @@ public final class AttachmentsAtTheLimit {
     @Override
     public Outputs onMessage(Message in, NodeHost<Config> host) {
       String what = in.error() == null ? "(no error)" : in.error().what();
-      // The engine's own refusal of the node's result onward has one of two shapes: when it is for
-      // memory its payload is swapped for a note that it was not kept (payloadNotKept); otherwise
-      // it carries the node's input as it was. Either way its words begin "Nothing of this result
-      // was delivered": that is how it is told, not by the rest of its words. (The input riding on
-      // to the error target is itself subject to room there.) An error of the node's own carries
-      // the message the node was given and other words.
+      // The engine's own refusal of the node's result onward is told by its kind, result-refused,
+      // in the error's details, whatever its words are and whatever its payload holds. (The input
+      // riding on to the error target is itself subject to room there.) An error of the node's
+      // own has no such kind.
       boolean onward =
-          in.payload() != null && in.payload().has("payloadNotKept")
-              || what.startsWith("Nothing of this result was delivered");
+          in.error() != null
+              && in.error().details() != null
+              && "result-refused".equals(in.error().details().path("kind").asString(""));
       return Outputs.to(
           "out",
           in.withPayload(
