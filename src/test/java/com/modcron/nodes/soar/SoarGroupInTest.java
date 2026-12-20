@@ -168,7 +168,7 @@ class SoarGroupInTest {
     soar.forgetUpTo(soar.current());
     long missedTo = soar.current();
     Running again = start(r.host());
-    await(() -> again.host().alarm != null && again.host().alarm.startsWith("Messages were missed"), "the gap alarm");
+    await(() -> again.host().alarm != null && again.host().alarm.startsWith("Messages") && again.host().alarm.contains("missed"), "the gap alarm");
     soar.post("g-1", "anna", "after the gap");
     await(() -> again.host().emitted.size() == 1, "the message after the gap");
     quiet();

@@ -45,6 +45,15 @@ final class EventStream {
   /** The event type of a group message. */
   static final String TYPE = "group.message";
 
+  /**
+   * Whether SOAR's note places a cursor in the order of event ids (every event of an answer has an
+   * id above its {@code after} and at most its {@code cursor}). True: a node with no event id yet
+   * is ordered by its cursor, and a new node starts from SOAR's current cursor. False (if SOAR will
+   * not say so): a new node starts where the furthest node on the stream stands, and asks SOAR for
+   * its current cursor only when no node on the stream has a place.
+   */
+  static final boolean CURSOR_IN_ID_ORDER = true;
+
   /** How many long-polls SOAR lets one key hold open at once. */
   static final int SOAR_OPEN_POLLS = 16;
 
@@ -156,14 +165,18 @@ final class EventStream {
      */
     void startAt(JsonNode cursor);
 
+    /** As {@link #startAt(JsonNode)}, at another node's place (cursor and last event id). */
+    void startAt(JsonNode cursor, Long lastId);
+
     /** A page, never blocking: false if it cannot take it now (then it steps out by itself). */
     boolean offer(Page page);
 
     /**
      * SOAR refused its position (409): too old for SOAR's replay window, or above SOAR's current
-     * position (SOAR restored from a backup). It starts again from {@code current}.
+     * position (SOAR restored from a backup; {@code ahead} null when that cannot be told). It
+     * starts again from {@code current}.
      */
-    void gap(JsonNode oldest, JsonNode current, boolean ahead);
+    void gap(JsonNode oldest, JsonNode current, Boolean ahead);
 
     /** SOAR knows none of these group ids (404): it leaves them out and says so. */
     void unknown(Set<String> groupIds);
@@ -216,6 +229,7 @@ final class EventStream {
   private boolean wake;
   private int limit = MAX_LIMIT;
   private int outageTries;
+  private Member lastBase;
 
   private EventStream(String key, SoarIntegrationService service) {
     this.key = key;
@@ -298,6 +312,9 @@ final class EventStream {
     if (p.lastId() != null) {
       return p.lastId();
     }
+    if (!CURSOR_IN_ID_ORDER) {
+      return Long.MAX_VALUE;
+    }
     if (p.after() != null && p.after().canConvertToLong()) {
       return p.after().asLong();
     }
@@ -364,6 +381,21 @@ final class EventStream {
       }
     }
     TriggerHost<?> host = ready.getFirst().host();
+    if (!fresh.isEmpty() && !CURSOR_IN_ID_ORDER) {
+      Position furthest = null;
+      for (Member m : ready) {
+        Position p = m.position();
+        if (!p.fresh() && p.lastId() != null && (furthest == null || p.lastId() > furthest.lastId())) {
+          furthest = p;
+        }
+      }
+      if (furthest != null) {
+        for (Member m : fresh) {
+          m.startAt(furthest.after(), furthest.lastId());
+        }
+        return;
+      }
+    }
     if (!fresh.isEmpty()) {
       // From now: SOAR answers a poll without `after` at once with its current cursor.
       JsonNode answer = call(host, ready, null, null, 0);
@@ -376,12 +408,21 @@ final class EventStream {
       }
       return;
     }
-    Member base = ready.getFirst();
+    // The one furthest behind; among equals, the one after the last base, in turn, so a node
+    // whose place cannot be ordered (no event id yet) is not passed over for ever.
+    long min = Long.MAX_VALUE;
     for (Member m : ready) {
-      if (order(m.position()) < order(base.position())) {
-        base = m;
+      min = Math.min(min, order(m.position()));
+    }
+    List<Member> lowest = new ArrayList<>();
+    for (Member m : ready) {
+      if (order(m.position()) == min) {
+        lowest.add(m);
       }
     }
+    int next = lowest.indexOf(lastBase) + 1;
+    Member base = lowest.get(next % lowest.size());
+    lastBase = base;
     Position from = base.position();
     Set<String> groups = new LinkedHashSet<>();
     boolean all = false;
@@ -498,7 +539,12 @@ final class EventStream {
     if (status == 409 && body != null && body.has("current")) {
       JsonNode current = body.path("current");
       JsonNode oldest = body.path("oldest");
-      boolean ahead = after != null && order(new Position(after, null)) > order(new Position(current, null));
+      // Whether the place was above SOAR's current one (a restore): known only when cursors are in
+      // the order of ids; else null, and the words say both.
+      Boolean ahead =
+          !CURSOR_IN_ID_ORDER
+              ? null
+              : after != null && order(new Position(after, null)) > order(new Position(current, null));
       for (Member m : ready) {
         if (after != null && after.equals(m.position().after())) {
           m.gap(oldest, current, ahead);

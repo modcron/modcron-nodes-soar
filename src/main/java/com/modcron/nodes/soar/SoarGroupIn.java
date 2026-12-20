@@ -590,6 +590,11 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           continue;
         }
         long id = EventStream.idOf(e);
+        if (at.lastId() == null && page.from().equals(at.after())) {
+          // Polled from its own cursor: everything before this event is behind it. Its place now
+          // has an id, so the shared poll can order it against the others.
+          at = new EventStream.Position(at.after(), id - 1);
+        }
         synchronized (this) {
           if (epoch != mine) {
             return; // SOAR refused the place meanwhile (409): this page is from before
@@ -599,6 +604,9 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           try {
             host.emit("out", host.newMessage(payload(e)).withTags(Set.of("group")));
           } catch (Overloaded busy) {
+            if (start.lastId() == null && at.lastId() != null) {
+              save(at);
+            }
             busy(busy);
             return;
           }
@@ -749,7 +757,12 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
 
     @Override
     public void startAt(JsonNode cursor) {
-      EventStream.Position p = new EventStream.Position(cursor.deepCopy(), null);
+      startAt(cursor, null);
+    }
+
+    @Override
+    public void startAt(JsonNode cursor, Long lastId) {
+      EventStream.Position p = new EventStream.Position(cursor.deepCopy(), lastId);
       synchronized (this) {
         planned = p;
       }
@@ -770,21 +783,28 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     }
 
     @Override
-    public void gap(JsonNode oldest, JsonNode current, boolean ahead) {
+    public void gap(JsonNode oldest, JsonNode current, Boolean ahead) {
       EventStream.Position p = new EventStream.Position(current.deepCopy(), null);
       synchronized (this) {
         queue.clear();
         planned = p;
         epoch++;
         gapWords =
-            ahead
+            Boolean.TRUE.equals(ahead)
                 ? "SOAR's event position went back (was SOAR restored from a backup?): this node"
                     + " goes on from SOAR's current position, and messages posted between the"
                     + " backup and now may have been missed."
                     + HOW_TO_CLEAR
-                : "Messages were missed: this node's place in SOAR's events is older than SOAR"
-                    + " keeps them (7 days unless set otherwise in SOAR). It goes on from now."
-                    + HOW_TO_CLEAR;
+                : ahead == null
+                    ? "Messages may have been missed: SOAR refused this node's place in its events"
+                        + " (older than SOAR keeps them, 7 days unless set otherwise in SOAR, or"
+                        + " SOAR's position went back after a restore from a backup). It goes on"
+                        + " from SOAR's current position."
+                        + HOW_TO_CLEAR
+                    : "Messages were missed: this node's place in SOAR's events is older than"
+                        + " SOAR keeps them (7 days unless set otherwise in SOAR). It goes on from"
+                        + " now."
+                        + HOW_TO_CLEAR;
       }
       host.log().warn(gapWords);
       save(p);
