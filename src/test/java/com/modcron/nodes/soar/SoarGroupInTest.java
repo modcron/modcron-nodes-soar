@@ -135,7 +135,7 @@ class SoarGroupInTest {
     assertThat(p.properties().stream().map(java.util.Map.Entry::getKey).toList())
         .containsExactly(
             "group", "groupId", "sender", "senderKind", "text", "attachments", "messageId",
-            "seq", "replyTo", "at", "eventId", "viaIntegration");
+            "seq", "replyTo", "sentAt", "eventId", "viaIntegration");
     assertThat(p.path("group").asString()).isEqualTo("client-x");
     assertThat(p.path("groupId").asString()).isEqualTo("g-1");
     assertThat(p.path("eventId").asLong()).isNotEqualTo(p.path("seq").asLong());

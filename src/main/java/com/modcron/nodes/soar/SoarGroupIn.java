@@ -42,7 +42,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " announce and log groups; never direct messages), or in every group, read from"
             + " SOAR's event stream through its integration API (service type soar-integration,"
             + " SOAR 1.4.13 or later, capability events.group-messages). The payload is {group,"
-            + " groupId, sender, senderKind, text, attachments, messageId, seq, replyTo, at,"
+            + " groupId, sender, senderKind, text, attachments, messageId, seq, replyTo, sentAt,"
             + " eventId, viaIntegration} and the tag is group. Attachments come by reference:"
             + " {name, mimeType, size, fileId, url}; SOAR Action's instance.file downloads one by"
             + " its fileId. An attachment whose address is not on the service's SOAR is listed"
@@ -746,7 +746,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
       p.set("messageId", copy(e, "messageId"));
       p.set("seq", copy(e, "seq"));
       p.set("replyTo", copy(e, "replyTo"));
-      p.set("at", copy(e, "at"));
+      p.set("sentAt", copy(e, "at")); // SOAR's event `at`, named as the other SOAR nodes name it
       p.put("eventId", EventStream.idOf(e));
       p.put("viaIntegration", e.path("viaIntegration").asBoolean(false));
       return p;
