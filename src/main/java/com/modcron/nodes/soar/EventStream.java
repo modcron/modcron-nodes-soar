@@ -46,8 +46,8 @@ final class EventStream {
   static final String TYPE = "group.message";
 
   /**
-   * Whether SOAR's note places a cursor in the order of event ids (every event of an answer has an
-   * id above its {@code after} and at most its {@code cursor}). True: a node with no event id yet
+   * Whether a cursor is in the order of event ids: SOAR's API promises it (every event of an answer
+   * has an id above its {@code after} and at most its {@code cursor}: one increasing counter). True: a node with no event id yet
    * is ordered by its cursor, and a new node starts from SOAR's current cursor. False (if SOAR will
    * not say so): a new node starts where the furthest node on the stream stands, and asks SOAR for
    * its current cursor only when no node on the stream has a place.
