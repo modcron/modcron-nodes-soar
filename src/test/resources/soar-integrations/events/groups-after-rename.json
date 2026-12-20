@@ -1,0 +1,54 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/groups",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "groups": [
+        {
+          "name": "client-x",
+          "id": "g-1",
+          "mode": "chat",
+          "active": true,
+          "members": [
+            "anna",
+            "helper-bot"
+          ],
+          "formerNames": []
+        },
+        {
+          "name": "help-desk",
+          "id": "g-3",
+          "mode": "chat",
+          "active": true,
+          "members": [
+            "anna",
+            "ben"
+          ],
+          "formerNames": [
+            "support-desk"
+          ]
+        },
+        {
+          "name": "log-ops",
+          "id": "g-2",
+          "mode": "log",
+          "active": true,
+          "members": [
+            "anna"
+          ],
+          "formerNames": []
+        }
+      ]
+    }
+  }
+}

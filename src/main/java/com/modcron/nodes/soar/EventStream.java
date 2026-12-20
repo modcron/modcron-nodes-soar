@@ -66,6 +66,9 @@ final class EventStream {
   /** The most events asked for per poll; halved while an answer is larger than the cap. */
   static final int MAX_LIMIT = 100;
 
+  /** Tests only: the limit a new stream starts with. */
+  static volatile int startLimit = MAX_LIMIT;
+
   /**
    * The most bytes of one answer: 2 MB, as for SOAR Action's reads, so the smallest server can read
    * and parse it.
@@ -227,7 +230,7 @@ final class EventStream {
   private Position polledFrom;
   private Set<String> polledGroups;
   private boolean wake;
-  private int limit = MAX_LIMIT;
+  private int limit = startLimit;
   private int outageTries;
   private Member lastBase;
 
@@ -501,8 +504,8 @@ final class EventStream {
       for (Member m : ready) {
         m.fine();
       }
-      if (limit < MAX_LIMIT) {
-        limit = Math.min(MAX_LIMIT, limit * 2);
+      if (limit < startLimit) {
+        limit = Math.min(startLimit, limit * 2);
       }
       return j;
     } catch (CallFailed f) {

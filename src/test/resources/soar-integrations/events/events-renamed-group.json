@@ -1,0 +1,51 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=6&wait=30&groups=support-desk",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 8,
+      "events": [
+        {
+          "id": 7,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.521Z",
+          "group": "help-desk",
+          "groupId": "g-3",
+          "messageId": "m10",
+          "seq": 10,
+          "sender": "system",
+          "senderKind": "system",
+          "text": "renamed from #support-desk to #help-desk by anna",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        },
+        {
+          "id": 8,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.526Z",
+          "group": "help-desk",
+          "groupId": "g-3",
+          "messageId": "m11",
+          "seq": 11,
+          "sender": "anna",
+          "senderKind": "human",
+          "text": "Same group, new name",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        }
+      ]
+    }
+  }
+}

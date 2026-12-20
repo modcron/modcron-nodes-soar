@@ -1,0 +1,369 @@
+package com.modcron.nodes.soar;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Context;
+import com.modcron.node.Message;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * SOAR Group In against SOAR's recorded answers ({@link RecordedEvents}): each test seeds the
+ * node's saved place where the recording's request starts, so the node asks what SOAR was asked,
+ * and checks what the node does with SOAR's real answer.
+ */
+class SoarGroupInRecordedTest {
+  RecordedEvents soar;
+  final List<SoarGroupInTest.Running> running = new ArrayList<>();
+
+  @BeforeEach
+  void up() throws Exception {
+    soar = new RecordedEvents();
+    EventStream.waitSeconds = 1;
+    EventStream.testWait = Duration.ofMillis(50);
+    SoarGroupIn.testWait = Duration.ofMillis(50);
+    Integration.Shared.forget();
+  }
+
+  @AfterEach
+  void down() {
+    for (SoarGroupInTest.Running r : running) {
+      r.node().stop(r.host());
+    }
+    soar.close();
+    EventStream.waitSeconds = 30;
+    EventStream.testWait = null;
+    EventStream.startLimit = EventStream.MAX_LIMIT;
+    SoarGroupIn.testWait = null;
+    SoarGroupInTest.await(() -> EventStream.running() == 0, "every stream ended");
+    for (SoarGroupInTest.Running r : running) {
+      assertThat(String.join("\n", r.host().logLines)).doesNotContain(FakeEvents.KEY);
+    }
+  }
+
+  TestHost<SoarGroupIn.Config> host(List<String> groups, boolean systemNotes, boolean ownPosts) {
+    TestHost<SoarGroupIn.Config> h =
+        new TestHost<>(new SoarGroupIn.Config("soar", groups, systemNotes, ownPosts));
+    h.services.put("soar", soar.service());
+    return h;
+  }
+
+  /** The saved place a recording's request starts from: its {@code after}, as the last id. */
+  void placeAt(TestHost<SoarGroupIn.Config> h, long after) {
+    h.context(Context.Level.NODE)
+        .set(
+            SoarGroupIn.PLACE_KEY,
+            Json.MAPPER.readTree(
+                "{\"v\":1,\"soar\":\""
+                    + soar.base()
+                    + FakeEvents.API
+                    + "\",\"after\":"
+                    + after
+                    + ",\"lastId\":"
+                    + after
+                    + "}"));
+  }
+
+  SoarGroupInTest.Running start(TestHost<SoarGroupIn.Config> h) {
+    SoarGroupIn n = new SoarGroupIn();
+    n.start(h);
+    SoarGroupInTest.Running r = new SoarGroupInTest.Running(n, h);
+    running.add(r);
+    return r;
+  }
+
+  void awaitScript() {
+    SoarGroupInTest.await(soar::scriptUsedUp, "every recorded answer asked for");
+    SoarGroupInTest.quiet();
+  }
+
+  /** The node asked from where the recording's request did. */
+  void askedAsRecorded(int poll, String recording) {
+    assertThat(soar.polls.get(poll).get("after"))
+        .isEqualTo(RecordedEvents.recordedQuery(recording).get("after"));
+    assertThat(soar.polls.get(poll)).containsEntry("types", "group.message");
+  }
+
+  static JsonNode place(SoarGroupInTest.Running r) {
+    return SoarGroupInTest.place(r);
+  }
+
+  @Test
+  void aNewNodeStartsAtSoarsCursorAndSendsTheRecordedMessage() {
+    soar.then("events-after-omitted", "events-one-group-message");
+    var r = start(host(List.of(), false, false));
+    awaitScript();
+    assertThat(soar.polls.getFirst()).doesNotContainKey("after");
+    askedAsRecorded(1, "events-one-group-message");
+    assertThat(r.host().emitted).hasSize(1);
+    JsonNode p = SoarGroupInTest.payload(r, 0);
+    assertThat(p.path("text").asString()).isEqualTo("Hi team, the client-x invoice is out 📨");
+    assertThat(p.path("group").asString()).isEqualTo("client-x");
+    assertThat(p.path("groupId").asString()).isEqualTo("g-1");
+    assertThat(p.path("sender").asString()).isEqualTo("anna");
+    assertThat(p.path("senderKind").asString()).isEqualTo("human");
+    assertThat(p.path("eventId").asLong()).isEqualTo(1);
+    assertThat(p.path("seq").asLong()).isEqualTo(4);
+    assertThat(p.path("messageId").asString()).isEqualTo("m4");
+    assertThat(p.path("viaIntegration").asBoolean()).isFalse();
+    assertThat(place(r).path("after").asLong()).isEqualTo(1);
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(1);
+    assertThat(r.host().alarm).isNull(); // SOAR's build gives 1.4.12-SNAPSHOT but lists the capability
+  }
+
+  @Test
+  void postsThroughTheIntegrationAreLeftOutByDefault() {
+    soar.then("events-several");
+    var h = host(List.of(), false, false);
+    placeAt(h, 1);
+    var r = start(h);
+    awaitScript();
+    askedAsRecorded(0, "events-several");
+    assertThat(SoarGroupInTest.texts(r)).containsExactly("First: please check the totals");
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(4); // the skipped ones move it too
+    assertThat(place(r).path("after").asLong()).isEqualTo(4);
+  }
+
+  @Test
+  void withTheIntegrationsPostsAllThreeComeInOrder() {
+    soar.then("events-several");
+    var h = host(List.of(), false, true);
+    placeAt(h, 1);
+    var r = start(h);
+    awaitScript();
+    assertThat(SoarGroupInTest.texts(r))
+        .containsExactly(
+            "First: please check the totals",
+            "On it, checking the totals now.",
+            "Customer here: thanks!");
+    assertThat(SoarGroupInTest.payload(r, 1).path("senderKind").asString()).isEqualTo("bot");
+    assertThat(SoarGroupInTest.payload(r, 2).path("senderKind").asString()).isEqualTo("external");
+  }
+
+  @Test
+  void aFullPageIsFollowedByTheNextFromItsCursor() {
+    EventStream.startLimit = 2;
+    soar.then("events-several-limit-2", "events-several-limit-2-next-page");
+    var h = host(List.of(), false, true);
+    placeAt(h, 1);
+    var r = start(h);
+    awaitScript();
+    askedAsRecorded(0, "events-several-limit-2");
+    askedAsRecorded(1, "events-several-limit-2-next-page");
+    assertThat(soar.polls.get(0)).containsEntry("limit", "2");
+    assertThat(SoarGroupInTest.texts(r))
+        .containsExactly(
+            "First: please check the totals",
+            "On it, checking the totals now.",
+            "Customer here: thanks!");
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(4);
+  }
+
+  @Test
+  void anAttachmentComesByReferenceWithItsFileId() {
+    soar.ownAddress = true; // the recording's address, made this stand-in's
+    soar.then("events-attachment");
+    var h = host(List.of(), false, true);
+    placeAt(h, 4);
+    var r = start(h);
+    awaitScript();
+    JsonNode a = SoarGroupInTest.payload(r, 0).path("attachments").get(0);
+    assertThat(a.path("name").asString()).isEqualTo("invoice.txt");
+    assertThat(a.path("mimeType").asString()).isEqualTo("text/plain");
+    assertThat(a.path("size").asLong()).isEqualTo(31);
+    assertThat(a.path("fileId").asString()).isEqualTo("f1");
+    assertThat(a.path("url").asString()).isEqualTo(soar.base() + FakeEvents.API + "/files/f1");
+  }
+
+  @Test
+  void theRecordedAttachmentOnAnotherAddressIsRefusedInWords() {
+    soar.then("events-attachment"); // https://soar.example is not the service's address
+    var h = host(List.of(), false, true);
+    placeAt(h, 4);
+    var r = start(h);
+    awaitScript();
+    JsonNode a = SoarGroupInTest.payload(r, 0).path("attachments").get(0);
+    assertThat(a.has("url")).isFalse();
+    assertThat(a.has("fileId")).isFalse();
+    assertThat(a.path("refused").asString())
+        .startsWith("Not fetched: Refusing to call https://soar.example:443");
+  }
+
+  @Test
+  void aLogGroupChosenByNameIsAskedForByItsId() {
+    soar.then("events-log-group");
+    var h = host(List.of("log-ops"), false, true);
+    placeAt(h, 5);
+    var r = start(h);
+    awaitScript();
+    askedAsRecorded(0, "events-log-group");
+    assertThat(soar.polls.get(0)).containsEntry("groups", "g-2");
+    assertThat(SoarGroupInTest.texts(r)).containsExactly("build 42 deployed to staging");
+    assertThat(SoarGroupInTest.payload(r, 0).path("group").asString()).isEqualTo("log-ops");
+  }
+
+  @Test
+  void aGroupChosenByItsFormerNameIsFollowedAndSoarsNoteLeftOut() {
+    soar.then("events-renamed-group");
+    var h = host(List.of("support-desk"), false, false);
+    placeAt(h, 6);
+    var r = start(h);
+    awaitScript();
+    assertThat(soar.polls.get(0)).containsEntry("groups", "g-3");
+    assertThat(SoarGroupInTest.texts(r)).containsExactly("Same group, new name");
+    assertThat(SoarGroupInTest.payload(r, 0).path("group").asString()).isEqualTo("help-desk");
+    Map<String, JsonNode> ctx = r.host().contexts.get(Context.Level.NODE);
+    assertThat(ctx.get(SoarGroupIn.GROUPS_KEY).path("support-desk").asString()).isEqualTo("g-3");
+    assertThat(ctx.get(SoarGroupIn.NAMES_KEY).path("g-3").asString()).isEqualTo("help-desk");
+  }
+
+  @Test
+  void withSystemNotesSoarsNoteAboutTheRenameComesToo() {
+    soar.then("events-renamed-group");
+    var h = host(List.of("g-3"), true, false);
+    placeAt(h, 6);
+    var r = start(h);
+    awaitScript();
+    assertThat(SoarGroupInTest.texts(r))
+        .containsExactly("renamed from #support-desk to #help-desk by anna", "Same group, new name");
+    assertThat(SoarGroupInTest.payload(r, 0).path("senderKind").asString()).isEqualTo("system");
+  }
+
+  /** The ids kept from an earlier start, so the node asks SOAR for them without looking up. */
+  static void keptIds(TestHost<SoarGroupIn.Config> h, String json) {
+    h.context(Context.Level.NODE).set(SoarGroupIn.GROUPS_KEY, Json.MAPPER.readTree(json));
+  }
+
+  @Test
+  void aGroupSoarNoLongerKnowsIsLeftOutAndTheOthersGoOn() {
+    soar.then("events-404-unknown-group");
+    var h = host(List.of("client-x", "no-such-group"), false, false);
+    keptIds(h, "{\"client-x\":\"g-1\",\"no-such-group\":\"no-such-group\"}");
+    placeAt(h, 6);
+    var r = start(h);
+    awaitScript();
+    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "the next poll");
+    assertThat(soar.polls.get(0).get("groups")).isEqualTo("g-1,no-such-group");
+    assertThat(soar.polls.get(1).get("groups")).isEqualTo("g-1");
+    assertThat(r.host().alarm).startsWith("SOAR has no group no-such-group");
+  }
+
+  @Test
+  void whenSoarKnowsNoneOfTheGroupsTheNodeWaitsWithItsAlarm() {
+    soar.then("events-404-unknown-groups");
+    var h = host(List.of("no-such-group", "gone-too"), false, false);
+    keptIds(h, "{\"no-such-group\":\"no-such-group\",\"gone-too\":\"gone-too\"}");
+    placeAt(h, 6);
+    var r = start(h);
+    awaitScript();
+    assertThat(r.host().alarm).contains("no-such-group").contains("gone-too");
+    assertThat(soar.polls).hasSize(1);
+  }
+
+  @Test
+  void aPlaceTooOldGoesOnFromSoarsCurrentCursorWithAnAlarmThatStays() {
+    soar.then("events-409-cursor-too-old");
+    var h = host(List.of(), false, false);
+    placeAt(h, 9);
+    var r = start(h);
+    awaitScript();
+    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "the next poll");
+    assertThat(soar.polls.get(1).get("after")).isEqualTo("11");
+    assertThat(place(r).path("after").asLong()).isEqualTo(11);
+    assertThat(place(r).path("lastId").isNull()).isTrue();
+    assertThat(r.host().alarm)
+        .startsWith("Messages were missed")
+        .endsWith("Reset the node or deploy its flow to clear this alarm.");
+  }
+
+  @Test
+  void aPlaceAboveSoarsCurrentOneGoesOnFromThereAndSaysSoarWentBack() {
+    soar.then("events-409-cursor-above-current");
+    var h = host(List.of(), false, false);
+    placeAt(h, 1006);
+    var r = start(h);
+    awaitScript();
+    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "the next poll");
+    assertThat(soar.polls.get(1).get("after")).isEqualTo("8");
+    assertThat(place(r).path("lastId").isNull()).isTrue();
+    assertThat(r.host().alarm).startsWith("SOAR's event position went back");
+  }
+
+  @Test
+  void theSeventeenthPollIsAnOutageInWordsThatNameTheLimit() {
+    soar.then("events-429-17th-poll");
+    var h = host(List.of(), false, false);
+    placeAt(h, 8);
+    var r = start(h);
+    awaitScript();
+    assertThat(r.host().alarms).anyMatch(a -> a.contains("16 event polls at once"));
+    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "a try after the wait");
+    SoarGroupInTest.await(() -> r.host().alarm == null, "the alarm cleared by a poll that worked");
+  }
+
+  @Test
+  void theCapabilitySwitchedOffAfterTheStartIsNamed() {
+    soar.then("events-403-capability-off");
+    var h = host(List.of(), false, false);
+    placeAt(h, 0);
+    var r = start(h);
+    awaitScript();
+    assertThat(r.host().alarms)
+        .contains(
+            "SOAR has switched off 'events.group-messages' for this integration: turn it on in SOAR"
+                + " → Settings → Modcron");
+  }
+
+  @Test
+  void aBuildBeforeTheReleaseWithoutTheCapabilityIsToldItHasNoEvents() {
+    // The recording's SOAR gives 1.4.12-SNAPSHOT: without the capability listed, it is taken as
+    // a SOAR from before events, and nothing is polled.
+    soar.capabilities = "capabilities-group-messages-off";
+    var r = start(host(List.of(), false, false));
+    SoarGroupInTest.await(() -> r.host().alarm != null && r.host().alarm.startsWith("This SOAR"), "the alarm");
+    assertThat(r.host().alarm)
+        .isEqualTo("This SOAR (1.4.12-SNAPSHOT) has no events: it needs 1.4.13 or later");
+    SoarGroupInTest.quiet();
+    assertThat(soar.polls).isEmpty();
+  }
+
+  @Test
+  void soarStoppingEndsThePollEmptyAndTheNodeGoesOnFromTheSamePlace() {
+    soar.then("events-shutdown");
+    var h = host(List.of(), false, false);
+    placeAt(h, 11);
+    var r = start(h);
+    awaitScript();
+    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "the next poll");
+    assertThat(soar.polls.get(1).get("after")).isEqualTo("11");
+    assertThat(place(r).path("after").asLong()).isEqualTo(11);
+    assertThat(r.host().alarm).isNull();
+    assertThat(r.host().emitted).isEmpty();
+  }
+
+  @Test
+  void anEmptyAnswerAfterTheWaitKeepsThePlace() {
+    soar.then("events-empty-after-wait");
+    var h = host(List.of(), false, false);
+    placeAt(h, 0);
+    var r = start(h);
+    awaitScript();
+    assertThat(place(r).path("after").asLong()).isEqualTo(0);
+    assertThat(r.host().emitted).isEmpty();
+    assertThat(r.host().alarm).isNull();
+  }
+
+  static List<String> texts(SoarGroupInTest.Running r) {
+    List<String> out = new ArrayList<>();
+    for (Object[] e : r.host().emitted) {
+      out.add(((Message) e[1]).payload().path("text").asString());
+    }
+    return out;
+  }
+}

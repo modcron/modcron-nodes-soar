@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=0&wait=30",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 1,
+      "events": [
+        {
+          "id": 1,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.442Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m4",
+          "seq": 4,
+          "sender": "anna",
+          "senderKind": "human",
+          "text": "Hi team, the client-x invoice is out 📨",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        }
+      ]
+    }
+  }
+}

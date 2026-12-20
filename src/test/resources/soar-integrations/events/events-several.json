@@ -1,0 +1,66 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=1&wait=30",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 4,
+      "events": [
+        {
+          "id": 2,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.465Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m5",
+          "seq": 5,
+          "sender": "anna",
+          "senderKind": "human",
+          "text": "First: please check the totals",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        },
+        {
+          "id": 3,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.475Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m6",
+          "seq": 6,
+          "sender": "helper-bot",
+          "senderKind": "bot",
+          "text": "On it, checking the totals now.",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": true
+        },
+        {
+          "id": 4,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.480Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m7",
+          "seq": 7,
+          "sender": "carla",
+          "senderKind": "external",
+          "text": "Customer here: thanks!",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": true
+        }
+      ]
+    }
+  }
+}

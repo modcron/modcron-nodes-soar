@@ -341,6 +341,7 @@ class SoarGroupInTest {
   @Test
   void aSoarWithoutEventsIsToldInWords() {
     soar.version = "1.4.12";
+    soar.capabilityOn = false; // not listed: a SOAR from before events
     Running r = start(host(config(List.of())));
     await(() -> r.host().alarm != null, "the alarm");
     assertThat(r.host().alarm).isEqualTo("This SOAR (1.4.12) has no events: it needs 1.4.13 or later");

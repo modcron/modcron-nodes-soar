@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=3&wait=30&limit=2",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 4,
+      "events": [
+        {
+          "id": 4,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.480Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m7",
+          "seq": 7,
+          "sender": "carla",
+          "senderKind": "external",
+          "text": "Customer here: thanks!",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": true
+        }
+      ]
+    }
+  }
+}

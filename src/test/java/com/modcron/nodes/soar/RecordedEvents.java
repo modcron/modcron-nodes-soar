@@ -1,0 +1,138 @@
+package com.modcron.nodes.soar;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * A stand-in SOAR that answers SOAR Group In with SOAR's recorded answers ({@code
+ * src/test/resources/soar-integrations/events/}): {@code /capabilities} and {@code /groups} from
+ * the chosen recordings, and each {@code /events} call with the next recording of a script, in
+ * order. Only one answer is made up: once the script is used up, a poll is held a moment and
+ * answered empty with its own cursor, as SOAR answers a poll with nothing new. Only the right key
+ * is answered (else 401). Never a real SOAR.
+ */
+final class RecordedEvents implements AutoCloseable {
+  static final String DIR = "events/";
+
+  private final HttpServer server;
+  private final Deque<String> script = new ArrayDeque<>();
+  volatile String capabilities = "capabilities";
+  volatile boolean ownAddress;
+
+  /** Every /events request's query, decoded, in order. */
+  final List<Map<String, String>> polls = new CopyOnWriteArrayList<>();
+
+  /** The recordings answered, in order. */
+  final List<String> answered = new CopyOnWriteArrayList<>();
+
+  RecordedEvents() throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+    server.createContext("/", this::handle);
+    server.start();
+  }
+
+  String base() {
+    return "http://127.0.0.1:" + server.getAddress().getPort();
+  }
+
+  SoarIntegrationService service() {
+    return new SoarIntegrationService(base(), FakeEvents.KEY);
+  }
+
+  /** The next /events calls are answered with these recordings, in order. */
+  RecordedEvents then(String... names) {
+    synchronized (script) {
+      script.addAll(List.of(names));
+    }
+    return this;
+  }
+
+  boolean scriptUsedUp() {
+    synchronized (script) {
+      return script.isEmpty();
+    }
+  }
+
+  static JsonNode recording(String name) {
+    return Recorded.json(DIR + name + ".json");
+  }
+
+  /** The recorded request's query, decoded. */
+  static Map<String, String> recordedQuery(String name) {
+    String path = recording(name).path("request").path("path").asString();
+    int q = path.indexOf('?');
+    return FakeEvents.query(q < 0 ? null : path.substring(q + 1));
+  }
+
+  private void handle(HttpExchange ex) throws IOException {
+    try {
+      if (!("Bearer " + FakeEvents.KEY).equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+        send(ex, 401, "{\"ok\":false,\"error\":\"invalid integration key\"}", Map.of());
+        return;
+      }
+      String path = ex.getRequestURI().getRawPath();
+      switch (path) {
+        case FakeEvents.API + "/capabilities" -> answer(ex, capabilities);
+        case FakeEvents.API + "/groups" -> answer(ex, "groups-after-rename");
+        case FakeEvents.API + "/events" -> {
+          Map<String, String> q = FakeEvents.query(ex.getRequestURI().getRawQuery());
+          polls.add(q);
+          String next;
+          synchronized (script) {
+            next = script.pollFirst();
+          }
+          if (next != null) {
+            answered.add(next);
+            answer(ex, next);
+            return;
+          }
+          // Made up: nothing new, held a moment, then empty with the same cursor.
+          Thread.sleep(200);
+          String cursor = q.getOrDefault("after", "0");
+          send(ex, 200, "{\"ok\":true,\"cursor\":" + cursor + ",\"events\":[]}", Map.of());
+        }
+        default -> send(ex, 404, "{\"ok\":false,\"error\":\"no route\"}", Map.of());
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } finally {
+      ex.close();
+    }
+  }
+
+  private void answer(HttpExchange ex, String name) throws IOException {
+    JsonNode r = recording(name).path("response");
+    String body = r.path("body").toString();
+    if (ownAddress) {
+      body = body.replace("https://soar.example", base());
+    }
+    Map<String, String> headers = new java.util.LinkedHashMap<>();
+    r.path("headers").properties().forEach(e -> headers.put(e.getKey(), e.getValue().asString()));
+    send(ex, r.path("status").asInt(), body, headers);
+  }
+
+  private static void send(HttpExchange ex, int status, String body, Map<String, String> headers)
+      throws IOException {
+    byte[] b = body.getBytes(StandardCharsets.UTF_8);
+    headers.forEach((k, v) -> ex.getResponseHeaders().add(k, v));
+    ex.getResponseHeaders().set("Content-Type", "application/json");
+    ex.sendResponseHeaders(status, b.length);
+    ex.getResponseBody().write(b);
+  }
+
+  @Override
+  public void close() {
+    server.stop(0);
+  }
+}

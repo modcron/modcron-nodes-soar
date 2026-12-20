@@ -424,7 +424,13 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         return true; // the stream says what is wrong
       }
       String version = caps.path("serverVersion").asString("");
-      if (older(version, FIRST_VERSION)) {
+      boolean listed = false;
+      for (JsonNode cap : caps.path("capabilities")) {
+        listed |= EventStream.CAPABILITY.equals(cap.path("id").asString(""));
+      }
+      // A SOAR that lists the capability has events, whatever its version says (a build before
+      // the release); one that does not, and is older than the first with events, has none.
+      if (!listed && older(version, FIRST_VERSION)) {
         String words =
             "This SOAR (" + version + ") has no events: it needs " + FIRST_VERSION + " or later";
         host.log().warn(words);
@@ -485,8 +491,11 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         }
         ObjectNode keep = Json.MAPPER.createObjectNode();
         ids.forEach(keep::put);
+        ObjectNode shown = Json.MAPPER.createObjectNode();
+        names.forEach(shown::put);
         try {
           ctx.set(GROUPS_KEY, keep);
+          ctx.set(NAMES_KEY, shown);
         } catch (ContextFull e) {
           // looked up again at the next start
         }

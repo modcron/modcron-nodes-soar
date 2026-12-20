@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=5&wait=30&groups=log-ops",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 6,
+      "events": [
+        {
+          "id": 6,
+          "type": "group.message",
+          "at": "2026-12-20T22:19:56.512Z",
+          "group": "log-ops",
+          "groupId": "g-2",
+          "messageId": "m9",
+          "seq": 9,
+          "sender": "deploy-job",
+          "senderKind": "external",
+          "text": "build 42 deployed to staging",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": true
+        }
+      ]
+    }
+  }
+}

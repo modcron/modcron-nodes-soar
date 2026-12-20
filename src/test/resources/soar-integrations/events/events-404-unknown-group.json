@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=6&wait=30&groups=client-x,no-such-group",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "no group 'no-such-group'",
+      "unknown": [
+        "no-such-group"
+      ]
+    }
+  }
+}
