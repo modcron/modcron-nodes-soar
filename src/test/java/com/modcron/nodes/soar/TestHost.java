@@ -115,7 +115,12 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   }
 
   public Context context(Context.Level level) {
-    Map<String, JsonNode> map = contexts.computeIfAbsent(level, l -> new LinkedHashMap<>());
+    Map<String, JsonNode> map;
+    synchronized (contexts) {
+      map =
+          contexts.computeIfAbsent(
+              level, l -> java.util.Collections.synchronizedMap(new LinkedHashMap<>()));
+    }
     return new Context() {
       public JsonNode get(String key) {
         return map.get(key);

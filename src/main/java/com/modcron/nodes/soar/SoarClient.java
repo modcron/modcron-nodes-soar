@@ -486,6 +486,11 @@ final class SoarClient {
    * scheme, host and port only: the path may hold a webhook secret.
    */
   void checkAddress(String url) throws NodeError {
+    checkAddress(base, url);
+  }
+
+  /** As {@link #checkAddress(String)}, for the SOAR address {@code base}. */
+  static void checkAddress(String base, String url) throws NodeError {
     URI u;
     try {
       u = new URI(url);

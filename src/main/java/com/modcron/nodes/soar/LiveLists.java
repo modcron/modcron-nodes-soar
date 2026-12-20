@@ -30,6 +30,9 @@ final class LiveLists {
   static final String BOTS = "bots";
 
   static final String GROUPS = "groups";
+
+  /** The groups by their stable id (SOAR 1.4.13 and later), shown by name. */
+  static final String GROUP_IDS = "group-ids";
   static final String ACTIONS = "actions";
   static final String ACTION = "action";
 
@@ -146,6 +149,25 @@ final class LiveLists {
       String mode = g.path("mode").asString("");
       String about = (mode.isEmpty() ? "" : mode + " group, ") + members(g.path("members"));
       out.add(new Choice(name, name, about));
+    }
+    return out;
+  }
+
+  /**
+   * The groups as choices saved by their stable id and shown by name (a renamed group stays
+   * chosen). A SOAR that gives no ids yet offers the names; those are resolved to ids at start.
+   */
+  static List<Choice> groupIds(FormView form, String service) throws NodeError {
+    List<Choice> out = new ArrayList<>();
+    for (JsonNode g : get(form, service, "/groups").path("groups")) {
+      String name = g.path("name").asString("");
+      String id = g.path("id").asString("");
+      if (name.isEmpty() && id.isEmpty()) {
+        continue;
+      }
+      String mode = g.path("mode").asString("");
+      String about = (mode.isEmpty() ? "" : mode + " group, ") + members(g.path("members"));
+      out.add(new Choice(id.isEmpty() ? name : id, name.isEmpty() ? id : name, about));
     }
     return out;
   }
