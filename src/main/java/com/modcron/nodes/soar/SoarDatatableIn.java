@@ -29,7 +29,7 @@ import tools.jackson.databind.node.ObjectNode;
     id = "soar-datatable-in",
     name = "SOAR Datatable In",
     shortName = "SOAR Table In",
-    category = "soar",
+    category = "soar-earlier",
     icon = "table-down",
     description =
         "Watches the records a SOAR datatable key can see and sends one message into the flow for"

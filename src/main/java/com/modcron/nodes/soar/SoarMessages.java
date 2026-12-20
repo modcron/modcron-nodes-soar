@@ -21,7 +21,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "soar-messages",
     name = "SOAR Messages",
-    category = "soar",
+    category = "soar-earlier",
     icon = "message-circle",
     simulateSafe = false,
     description =

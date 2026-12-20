@@ -32,7 +32,7 @@ import tools.jackson.databind.node.ArrayNode;
     id = "soar-bot-in",
     takesOutsideInput = true,
     name = "SOAR Bot In",
-    category = "soar",
+    category = "soar-earlier",
     icon = "robot",
     description =
         "Sends one message into the flow for each message a SOAR bot sends to a remote caller that"

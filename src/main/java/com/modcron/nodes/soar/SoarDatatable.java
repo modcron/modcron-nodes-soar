@@ -19,7 +19,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "soar-datatable",
     name = "SOAR Datatable",
-    category = "soar",
+    category = "soar-earlier",
     icon = "table",
     simulateSafe = false,
     description =

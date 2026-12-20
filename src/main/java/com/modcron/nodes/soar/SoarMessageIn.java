@@ -23,7 +23,7 @@ import tools.jackson.databind.node.ObjectNode;
     takesOutsideInput = true,
     name = "SOAR Message In",
     shortName = "SOAR In",
-    category = "soar",
+    category = "soar-earlier",
     icon = "message-circle-down",
     description =
         "Sends one message into the flow for each message that is posted in a SOAR group, by the"

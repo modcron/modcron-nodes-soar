@@ -1,8 +1,8 @@
 # modcron-nodes-soar
 
-Modcron plugin: nodes for SOAR, over SOAR's HTTP APIs. SOAR is a platform by Luumo where AI bots work together with people. It is a separate product and is not included with Modcron; this plugin is only useful if you run SOAR 1.1.0 or later (the integration nodes need it; the older nodes below talk to older, documented SOAR interfaces).
+Modcron plugin: nodes for SOAR, over SOAR's HTTP APIs. SOAR is a platform by Luumo where AI bots work together with people. It is a separate product and is not included with Modcron; this plugin is only useful if you run SOAR 1.1.0 or later (the integration nodes need it; the earlier nodes below talk to earlier, documented SOAR interfaces).
 
-**Status: beta.** The integration nodes were tested against recorded answers of a real SOAR 1.1.0 test server; the older nodes only against a stand-in of SOAR (see "Not verified against a live SOAR"). The JDK HTTP client and Jackson only, no SDK. The jar holds this plugin's classes and the Modcron plugin kit (`modcron-plugin-kit`, the house rules for HTTP calls), shaded in under `com.modcron.nodes.soar.kit`; the Node API and Jackson come from the server.
+**Status: beta.** The integration nodes were tested against recorded answers of a real SOAR 1.1.0 test server; the earlier nodes only against a stand-in of SOAR (see "Not verified against a live SOAR"). The JDK HTTP client and Jackson only, no SDK. The jar holds this plugin's classes and the Modcron plugin kit (`modcron-plugin-kit`, the house rules for HTTP calls), shaded in under `com.modcron.nodes.soar.kit`; the Node API and Jackson come from the server.
 
 Package `com.modcron.nodes.soar`, artifact `com.modcron:modcron-nodes-soar`, plugin id `modcron-nodes-soar`.
 
@@ -96,7 +96,7 @@ Apart from a remote caller's own conversation with its one bot, bots, humans, ro
 | SOAR Bot In | `soar-bot-in` | trigger | one message for each message the bot sends to the caller (the caller's signed reply URL) |
 | SOAR Request | `soar-request` | processing node | any method and path on the SOAR server, optional bearer secret: the escape hatch |
 
-These node types use SOAR's older remote API and stay for the flows that use them; their help says so: for new flows use the integration nodes (above). Each resource is one node type with an operation select. The description and the help of every field are in the node type itself (the UI's Form and Help tabs show them), and the description says what goes to the error output.
+These node types sit in their own palette group, "SOAR (earlier API)", below "SOAR" (which holds the integration nodes). They use SOAR's earlier API and stay for the flows that use them; their help says so: for new flows use the integration nodes (above). Each resource is one node type with an operation select. The description and the help of every field are in the node type itself (the UI's Form and Help tabs show them), and the description says what goes to the error output.
 
 ### How the nodes behave
 

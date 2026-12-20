@@ -21,7 +21,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "soar-request",
     name = "SOAR Request",
-    category = "soar",
+    category = "soar-earlier",
     icon = "api",
     simulateSafe = false,
     description =

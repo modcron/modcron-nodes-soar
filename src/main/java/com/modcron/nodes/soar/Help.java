@@ -9,9 +9,9 @@ final class Help {
           + " secrets (webhook, bot webhook, table key, caller key) are named in the node, not in"
           + " the service.";
 
-  /** The line the help of every node type on SOAR's older APIs ends with. */
+  /** The line the help of every node type on SOAR's earlier API ends with. */
   static final String OLDER_API =
-      " Uses SOAR's older remote API; for new flows use the integration nodes (SOAR Bot"
+      " Uses SOAR's earlier API; for new flows use the integration nodes (SOAR Bot"
           + " (integration), SOAR Group, SOAR Action).";
 
   static final String RESULT_PATH =

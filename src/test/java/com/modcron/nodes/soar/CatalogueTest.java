@@ -35,7 +35,6 @@ class CatalogueTest {
     }
     assertThat(types).hasSize(10);
     for (NodeTypeInfo t : types) {
-      assertThat(t.category()).as(t.id()).isEqualTo("soar");
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
       assertThat(t.fields()).as(t.id() + " fields").isNotEmpty();
@@ -71,8 +70,9 @@ class CatalogueTest {
         assertThat(l.kind()).isEqualTo("listener");
       }
       // The older node types point new flows to the integration nodes; those do not.
+      assertThat(Help.OLDER_API).contains("Uses SOAR's earlier API; for new flows use the integration nodes");
       assertThat(t.description().contains(Help.OLDER_API))
-          .as(t.id() + " older API line")
+          .as(t.id() + " earlier API line")
           .isEqualTo(!t.id().startsWith("soar-integration-"));
       if (t.id().startsWith("soar-integration-")) {
         // The integration nodes send nothing when simulated.
@@ -94,5 +94,59 @@ class CatalogueTest {
         assertThat(t.description()).contains("Can be triggered by hand: runs one poll now");
       }
     }
+  }
+
+  /** The palette: the integration nodes in "SOAR", the seven earlier ones in their own group below it. */
+  @Test
+  void theEarlierNodesAreInTheirOwnPaletteGroupBelowSoar() {
+    Engine engine =
+        Engine.builder()
+            .classPathNodeTypes(false)
+            .nodeTypes(
+                SoarMessages.class,
+                SoarMessageIn.class,
+                SoarDatatable.class,
+                SoarDatatableIn.class,
+                SoarRequest.class,
+                SoarBot.class,
+                SoarBotIn.class,
+                SoarIntegrationBot.class,
+                SoarIntegrationGroup.class,
+                SoarIntegrationAction.class)
+            .build();
+    engine.start();
+    List<NodeTypeInfo> types;
+    try {
+      types = engine.monitor().nodeTypes();
+    } finally {
+      engine.shutdown(java.time.Duration.ZERO);
+    }
+    var earlier =
+        java.util.Set.of(
+            "soar-bot",
+            "soar-bot-in",
+            "soar-messages",
+            "soar-message-in",
+            "soar-datatable",
+            "soar-datatable-in",
+            "soar-request");
+    var integration =
+        java.util.Set.of("soar-integration-bot", "soar-integration-group", "soar-integration-action");
+    assertThat(types).extracting(NodeTypeInfo::id).containsExactlyInAnyOrderElementsOf(
+        java.util.stream.Stream.concat(earlier.stream(), integration.stream()).toList());
+    for (NodeTypeInfo t : types) {
+      assertThat(t.category())
+          .as(t.id())
+          .isEqualTo(earlier.contains(t.id()) ? "soar-earlier" : "soar");
+    }
+    var labels = new java.util.LinkedHashMap<String, String>();
+    for (var c : Package.getPackage("com.modcron.nodes.soar").getAnnotationsByType(com.modcron.node.NodeCategory.class)) {
+      labels.put(c.id(), c.label());
+    }
+    assertThat(labels).containsOnly(
+        java.util.Map.entry("soar", "SOAR"), java.util.Map.entry("soar-earlier", "SOAR (earlier API)"));
+    // The palette lists plugin groups A-Z by label: the earlier group comes after "SOAR".
+    assertThat(labels.values().stream().sorted().toList())
+        .containsExactly("SOAR", "SOAR (earlier API)");
   }
 }
