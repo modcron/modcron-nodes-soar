@@ -374,6 +374,25 @@ class SoarGroupInTest {
   }
 
   @Test
+  void withSoarsListOfSwitchedOffCapabilitiesOffAndTooOldAreToldApart() {
+    soar.saysDisabled = true;
+    soar.version = "1.4.12";
+    soar.knowsEvents = false; // in neither list
+    Running old = start(host(config(List.of())));
+    await(() -> old.host().alarm != null, "the alarm");
+    assertThat(old.host().alarm).isEqualTo("This SOAR (1.4.12) has no events: it needs 1.4.13 or later");
+    stop(old);
+
+    soar.knowsEvents = true;
+    soar.capabilityOn = false; // in `disabled`, even on a version that looks old
+    soar.version = "1.4.12-SNAPSHOT";
+    Integration.Shared.forget();
+    Running off = start(host(config(List.of())));
+    await(() -> off.host().alarm != null && off.host().alarm.contains("switched off"), "the alarm");
+    assertThat(off.host().alarm).contains("events.group-messages");
+  }
+
+  @Test
   void theCapabilitySwitchedOffIsNamed() {
     soar.capabilityOn = false;
     Running r = start(host(config(List.of())));

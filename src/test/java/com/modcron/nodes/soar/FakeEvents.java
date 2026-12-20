@@ -47,6 +47,12 @@ final class FakeEvents implements AutoCloseable {
   volatile String version = "1.4.13";
   volatile boolean capabilityOn = true;
 
+  /** Whether /capabilities also says which are switched off ({@code disabled}). */
+  volatile boolean saysDisabled;
+
+  /** Whether this SOAR knows the events capability at all. */
+  volatile boolean knowsEvents = true;
+
   /** Every /events request's query, decoded. */
   final List<Map<String, String>> polls = new CopyOnWriteArrayList<>();
 
@@ -217,8 +223,14 @@ final class FakeEvents implements AutoCloseable {
     o.put("serverVersion", version);
     ArrayNode a = o.putArray("capabilities");
     a.addObject().put("id", "instance.list-groups");
-    if (capabilityOn) {
+    if (capabilityOn && knowsEvents) {
       a.addObject().put("id", "events.group-messages");
+    }
+    if (saysDisabled) {
+      ArrayNode d = o.putArray("disabled");
+      if (!capabilityOn && knowsEvents) {
+        d.add("events.group-messages");
+      }
     }
     return o.toString();
   }

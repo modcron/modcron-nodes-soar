@@ -475,8 +475,17 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           listed |= EventStream.CAPABILITY.equals(cap.path("id").asString(""));
         }
         // A SOAR that lists the capability has events, whatever its version says (a build before
-        // the release); one that does not, and is older than the first with events, has none.
-        if (!listed && older(version, FIRST_VERSION)) {
+        // the release). One that says which capabilities are switched off (`disabled`) and names
+        // it in neither list is too old; without that list, one older than the first with events.
+        boolean switchedOff = false;
+        for (JsonNode d : caps.path("disabled")) {
+          switchedOff |= EventStream.CAPABILITY.equals(d.asString(""));
+        }
+        boolean tooOld =
+            caps.path("disabled").isArray()
+                ? !listed && !switchedOff
+                : !listed && older(version, FIRST_VERSION);
+        if (tooOld) {
           String words =
               "This SOAR (" + version + ") has no events: it needs " + FIRST_VERSION + " or later";
           host.log().warn(words);
