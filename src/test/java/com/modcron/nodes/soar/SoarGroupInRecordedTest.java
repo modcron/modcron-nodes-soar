@@ -192,7 +192,7 @@ class SoarGroupInRecordedTest {
     assertThat(a.has("url")).isFalse();
     assertThat(a.has("fileId")).isFalse();
     assertThat(a.path("refused").asString())
-        .startsWith("Not fetched: Refusing to call https://soar.example:443");
+        .isEqualTo("Not fetched, as its address is on https://soar.example:443, not on this service's SOAR (" + SoarClient.origin(java.net.URI.create(soar.base())) + "), and fetching it would send the integration key there");
   }
 
   @Test

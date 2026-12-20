@@ -254,6 +254,30 @@ class SoarGroupInTest {
   }
 
   @Test
+  void aStopRightAfterAHandOverStillSavesItsPlaceSoARestartDoesNotSendItAgain() throws Exception {
+    Running r = started(config(List.of()));
+    var stopped = new java.util.concurrent.CompletableFuture<JsonNode>();
+    r.host().afterEmit =
+        () -> {
+          r.host().afterEmit = null;
+          Thread.ofVirtual()
+              .start(
+                  () -> {
+                    stop(r);
+                    stopped.complete(place(r)); // read the moment stop has returned
+                  });
+          quiet(); // the hand-over's save comes only after the stop began
+        };
+    long id = soar.post("g-1", "anna", "handed over");
+    JsonNode saved = stopped.get(15, java.util.concurrent.TimeUnit.SECONDS);
+    assertThat(saved.path("lastId").asLong()).isEqualTo(id);
+    Running again = start(r.host());
+    soar.post("g-1", "anna", "next");
+    await(() -> again.host().emitted.size() == 2, "the next one");
+    assertThat(texts(again)).containsExactly("handed over", "next");
+  }
+
+  @Test
   void twoNodesOnOneServiceShareOnePollAndEachGetsItsOwnGroups() {
     Running x = started(config(List.of("g-1")));
     Running ops = started(config(List.of("g-2")));
@@ -335,7 +359,7 @@ class SoarGroupInTest {
     assertThat(foreign.has("url")).isFalse();
     assertThat(foreign.has("fileId")).isFalse();
     assertThat(foreign.path("refused").asString())
-        .startsWith("Not fetched: Refusing to call https://elsewhere.example:443");
+        .isEqualTo("Not fetched, as its address is on https://elsewhere.example:443, not on this service's SOAR (" + SoarClient.origin(java.net.URI.create(soar.base())) + "), and fetching it would send the integration key there");
   }
 
   @Test

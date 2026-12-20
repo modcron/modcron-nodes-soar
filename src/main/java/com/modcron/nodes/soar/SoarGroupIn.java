@@ -48,9 +48,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " its fileId. An attachment whose address is not on the service's SOAR is listed"
             + " without it, with refused in words, and is never fetched. Posts this integration"
             + " made itself (through SOAR Group or SOAR Bot (integration)) are left out unless"
-            + " Also this integration's posts is on, so a flow that answers in the same group"
-            + " does not trigger itself. SOAR's own notes in a group (a rename, members added)"
-            + " are left out unless Also system notes is on. Groups are kept by their id, so a"
+            + " Also posts made through this integration is on, so a flow that answers does not"
+            + " trigger itself. The messages SOAR itself posts in a group (a rename, members"
+            + " added) are left out unless Also SOAR's own messages is on. Groups are kept by their id, so a"
             + " renamed group stays chosen. All SOAR Group In nodes using the same service on"
             + " this server share one connection to SOAR, as SOAR lets one key hold only 16 at"
             + " once. Each node keeps its own place in SOAR's stream in its context and saves it"
@@ -74,7 +74,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
   static final String FIRST_VERSION = "1.4.13";
 
   /** The node context keys: the place in SOAR's stream, and the groups' ids resolved at start. */
-  static final String PLACE_KEY = "place";
+  static final String PLACE_KEY = "streamPosition";
 
   static final String GROUPS_KEY = "groupIds";
   static final String NAMES_KEY = "groupNames";
@@ -89,6 +89,9 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
   static final Duration BUSY_FIRST = Duration.ofSeconds(5);
 
   static final Duration BUSY_MAX = Duration.ofSeconds(60);
+
+  /** How long a stop waits for a message handed over to be saved, then for the node's thread. */
+  static final Duration STOP_WAIT = Duration.ofSeconds(5);
 
   /** Tests only: when set, every wait of this node type is this long instead. */
   static volatile Duration testWait;
@@ -114,27 +117,27 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
               optionsDependOn = {"service"},
               help =
                   "The groups to follow (chat, announce or log groups), chosen from the SOAR the"
-                      + " service names; none chosen follows every group. Each is kept by its id,"
+                      + " service names. None chosen: every group. Each is kept by its id,"
                       + " so a renamed group stays chosen. A name typed in (as SOAR shows it, or a"
                       + " former name) is looked up once when the node starts.")
           List<String> groups,
       @Field(
-              label = "Also system notes",
+              label = "Also SOAR's own messages (such as a rename)",
               kind = FieldKind.BOOLEAN,
               defaultValue = "false",
               help =
-                  "On: SOAR's own notes in a group (senderKind system: a rename, members added or"
-                      + " removed) are sent too. Off: they are left out.")
-          Boolean systemNotes,
+                  "On: the messages SOAR itself posts in a group (senderKind system: a rename,"
+                      + " members added or removed) are sent too. Off: they are left out.")
+          Boolean soarMessages,
       @Field(
-              label = "Also this integration's posts",
+              label = "Also posts made through this integration",
               kind = FieldKind.BOOLEAN,
               defaultValue = "false",
               help =
-                  "On: posts this integration made itself (viaIntegration true: sent by SOAR"
+                  "On: posts made through this integration (viaIntegration true: sent by SOAR"
                       + " Group or SOAR Bot (integration) with this service's key) are sent too."
-                      + " Off, so a flow that answers in the same group does not trigger itself.")
-          Boolean ownPosts) {}
+                      + " Off, so a flow that answers does not trigger itself.")
+          Boolean integrationPosts) {}
 
   private volatile Reader reader;
 
@@ -265,17 +268,42 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     String files = soar + "/files";
     try {
       SoarClient.checkAddress(files, url);
-      String rest = java.net.URI.create(url).getRawPath().substring(java.net.URI.create(files).getRawPath().length());
+      String rest =
+          java.net.URI.create(url)
+              .getRawPath()
+              .substring(java.net.URI.create(files).getRawPath().length());
       String id = rest.startsWith("/") ? rest.substring(1) : rest;
       if (id.isEmpty() || id.contains("/")) {
-        throw new NodeError("The attachment's address is not a SOAR file");
+        o.put("refused", "Not fetched, as its address is not a file of this service's SOAR");
+      } else {
+        o.put("fileId", java.net.URLDecoder.decode(id, java.nio.charset.StandardCharsets.UTF_8));
+        o.put("url", url);
       }
-      o.put("fileId", java.net.URLDecoder.decode(id, java.nio.charset.StandardCharsets.UTF_8));
-      o.put("url", url);
     } catch (NodeError | IllegalArgumentException e) {
-      o.put("refused", "Not fetched: " + Why.of(e));
+      o.put("refused", refusedWords(url, files));
     }
     return o;
+  }
+
+  /**
+   * Why an attachment's address is not fetched, as a finished sentence without a full stop: its
+   * scheme, host and port only, as the path may hold a secret.
+   */
+  static String refusedWords(String url, String files) {
+    try {
+      java.net.URI u = new java.net.URI(url);
+      String here = SoarClient.origin(java.net.URI.create(files));
+      if (u.getHost() != null && !SoarClient.origin(u).equals(here)) {
+        return "Not fetched, as its address is on "
+            + SoarClient.origin(u)
+            + ", not on this service's SOAR ("
+            + here
+            + "), and fetching it would send the integration key there";
+      }
+    } catch (java.net.URISyntaxException notAddress) {
+      // said below
+    }
+    return "Not fetched, as its address is not a file of this service's SOAR";
   }
 
   // ---- one running node ----
@@ -338,7 +366,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         case OTHER_SOAR ->
             host.log()
                 .info(
-                    "The saved place is on another SOAR address: this node starts from now on "
+                    "Where this node stopped reading is on another SOAR address: it starts from now on "
                         + Integration.base(service.url()).replace(Integration.API, ""));
         default -> {}
       }
@@ -362,9 +390,22 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
       }
       Thread t = worker;
       if (t != null && t != Thread.currentThread()) {
-        t.interrupt();
+        // A message handed over is saved before the node stops (what stop saves still counts),
+        // so a restart does not send it again; a hand-over that waits for room is ended.
+        try {
+          if (handing) {
+            t.join(STOP_WAIT.toMillis());
+          }
+          t.interrupt();
+          t.join(STOP_WAIT.toMillis());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
       }
     }
+
+    /** True from just before an emit until its place is saved. */
+    private volatile boolean handing;
 
     private void run() {
       try {
@@ -419,25 +460,32 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
 
     /** The start check: SOAR's version and capabilities. False when the node cannot run. */
     private boolean check() {
-      JsonNode caps = Integration.check(host, config.service(), Set.of(EventStream.CAPABILITY));
-      if (caps == null) {
-        return true; // the stream says what is wrong
+      // SOAR's age first (from the answer every node of the service shares), so a SOAR from
+      // before events is never told it has switched the capability off.
+      JsonNode caps;
+      try {
+        caps = Integration.Shared.capabilities(host, service);
+      } catch (NodeError | Overloaded e) {
+        caps = null;
       }
-      String version = caps.path("serverVersion").asString("");
-      boolean listed = false;
-      for (JsonNode cap : caps.path("capabilities")) {
-        listed |= EventStream.CAPABILITY.equals(cap.path("id").asString(""));
+      if (caps != null) {
+        String version = caps.path("serverVersion").asString("");
+        boolean listed = false;
+        for (JsonNode cap : caps.path("capabilities")) {
+          listed |= EventStream.CAPABILITY.equals(cap.path("id").asString(""));
+        }
+        // A SOAR that lists the capability has events, whatever its version says (a build before
+        // the release); one that does not, and is older than the first with events, has none.
+        if (!listed && older(version, FIRST_VERSION)) {
+          String words =
+              "This SOAR (" + version + ") has no events: it needs " + FIRST_VERSION + " or later";
+          host.log().warn(words);
+          host.alarm(words);
+          return false;
+        }
       }
-      // A SOAR that lists the capability has events, whatever its version says (a build before
-      // the release); one that does not, and is older than the first with events, has none.
-      if (!listed && older(version, FIRST_VERSION)) {
-        String words =
-            "This SOAR (" + version + ") has no events: it needs " + FIRST_VERSION + " or later";
-        host.log().warn(words);
-        host.alarm(words);
-        return false;
-      }
-      return true;
+      Integration.check(host, config.service(), Set.of(EventStream.CAPABILITY));
+      return true; // anything else wrong, the poll says
     }
 
     /**
@@ -610,9 +658,11 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           }
         }
         if (wanted(e)) {
+          handing = true;
           try {
             host.emit("out", host.newMessage(payload(e)).withTags(Set.of("group")));
           } catch (Overloaded busy) {
+            handing = false;
             if (start.lastId() == null && at.lastId() != null) {
               save(at);
             }
@@ -620,7 +670,11 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
             return;
           }
           at = new EventStream.Position(at.after(), id);
-          save(at);
+          try {
+            save(at);
+          } finally {
+            handing = false;
+          }
         } else {
           at = new EventStream.Position(at.after(), id);
         }
@@ -659,10 +713,10 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
       if (mine != null && !mine.contains(groupId)) {
         return false;
       }
-      if (system && !Boolean.TRUE.equals(config.systemNotes())) {
+      if (system && !Boolean.TRUE.equals(config.soarMessages())) {
         return false;
       }
-      if (e.path("viaIntegration").asBoolean(false) && !Boolean.TRUE.equals(config.ownPosts())) {
+      if (e.path("viaIntegration").asBoolean(false) && !Boolean.TRUE.equals(config.integrationPosts())) {
         return false;
       }
       return true;
@@ -709,7 +763,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         if (contextWords == null) {
           contextWords =
               "The node's context is full: its place in SOAR's events is kept in memory only,"
-                  + " so after a restart messages since the last saved place come again. Free"
+                  + " so after a restart messages since it was last saved come again. Free"
                   + " room in the context.";
           host.log().warn(contextWords + " (" + Why.of(full) + ")");
           showAlarm();

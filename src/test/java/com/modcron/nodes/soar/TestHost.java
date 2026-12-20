@@ -216,7 +216,14 @@ class TestHost<C extends Record> implements TriggerHost<C> {
       throw emitRefusal;
     }
     emitted.add(new Object[] {output, message});
+    Runnable after = afterEmit;
+    if (after != null) {
+      after.run();
+    }
   }
+
+  /** Run after each emit that was taken, on the emitting thread. */
+  volatile Runnable afterEmit;
 
   /** The listener name {@code http(name)} was asked for, null for the default. */
   String listenerName;
