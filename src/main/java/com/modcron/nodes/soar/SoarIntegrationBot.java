@@ -30,7 +30,6 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "soar-integration-bot",
     name = "SOAR Bot (integration)",
-    shortName = "SOAR Bot",
     category = "soar",
     icon = "robot",
     simulateSafe = false,

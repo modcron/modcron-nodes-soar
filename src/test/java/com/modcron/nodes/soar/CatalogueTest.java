@@ -149,4 +149,41 @@ class CatalogueTest {
     assertThat(labels.values().stream().sorted().toList())
         .containsExactly("SOAR", "SOAR (earlier API)");
   }
+
+  /**
+   * The palette shows the short name where there is one: no two of this plugin's nodes show the
+   * same. Every node type the plugin offers is read from the class path, not listed by hand, so a
+   * node added later is covered too.
+   */
+  @Test
+  void noTwoNodesShowTheSameNameInThePalette() throws Exception {
+    // the node types of the plugin itself (its main classes), found by their annotation
+    var mine = new java.util.HashSet<String>();
+    var main = java.nio.file.Path.of(SoarBot.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    try (var files = java.nio.file.Files.walk(main.resolve("com/modcron/nodes/soar"), 1)) {
+      for (var f : files.toList()) {
+        String file = f.getFileName().toString();
+        if (!file.endsWith(".class") || file.contains("$")) continue;
+        Class<?> c = Class.forName("com.modcron.nodes.soar." + file.substring(0, file.length() - 6));
+        var t = c.getAnnotation(com.modcron.node.NodeType.class);
+        if (t != null) mine.add(t.id());
+      }
+    }
+    Engine engine = Engine.builder().build();
+    engine.start();
+    List<NodeTypeInfo> types;
+    try {
+      types = engine.monitor().nodeTypes().stream().filter(t -> mine.contains(t.id())).toList();
+    } finally {
+      engine.shutdown(java.time.Duration.ZERO);
+    }
+    assertThat(types).as("the node types of the plugin found on the class path").hasSameSizeAs(mine);
+    assertThat(types.size()).isGreaterThanOrEqualTo(10);
+    var shown = new java.util.HashMap<String, String>();
+    for (NodeTypeInfo t : types) {
+      String name = t.shortName() == null || t.shortName().isBlank() ? t.name() : t.shortName();
+      String other = shown.put(name, t.id());
+      assertThat(other).as("\"" + name + "\" is shown by " + t.id() + " and by " + other).isNull();
+    }
+  }
 }
