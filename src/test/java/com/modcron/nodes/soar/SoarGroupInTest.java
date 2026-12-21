@@ -298,6 +298,75 @@ class SoarGroupInTest {
     assertThat(place(r).path("lastId").asLong()).isEqualTo(next);
   }
 
+  /** Stopped with a place, then two or more posts, so the restart reads them in one page. */
+  Running behindBy(String... texts) {
+    Running r = started(config(List.of()));
+    stop(r);
+    for (String t : texts) {
+      soar.post("g-1", "anna", t);
+    }
+    return r;
+  }
+
+  @Test
+  void aStopBetweenTwoMessagesOfOnePageSavesThePlaceAtTheFirst() {
+    // Found by review: each message's own save, not only the page's, must count.
+    Running before = behindBy("one", "two");
+    long first = soar.current() - 3; // the counter moves by 3
+    var stopped = new java.util.concurrent.CompletableFuture<JsonNode>();
+    before.host().afterEmit =
+        () -> {
+          before.host().afterEmit = null;
+          Running r = running.getLast();
+          Thread.ofVirtual()
+              .start(
+                  () -> {
+                    r.host().changesOnlyFrom = Thread.currentThread();
+                    stop(r);
+                    r.host().changesOnlyFrom = null;
+                    stopped.complete(place(r));
+                  });
+          quiet();
+        };
+    Running r = start(before.host());
+    JsonNode saved;
+    try {
+      saved = stopped.get(15, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (Exception e) {
+      throw new AssertionError(e);
+    }
+    assertThat(texts(r)).containsExactly("one");
+    assertThat(saved.path("lastId").asLong()).isEqualTo(first);
+    Running again = start(r.host());
+    await(() -> again.host().emitted.size() == 2, "the second, once");
+    quiet();
+    assertThat(texts(again)).containsExactly("one", "two");
+  }
+
+  @Test
+  void aPageUnderWayThatMeetsA409SendsAndSavesNothingMoreOfIt() {
+    // Found by review: the rest of the old page must not go on after SOAR refused the place.
+    Running before = behindBy("one", "two", "three");
+    long[] gapAt = new long[1];
+    before.host().afterEmit =
+        () -> {
+          before.host().afterEmit = null;
+          soar.post("g-1", "anna", "lost");
+          soar.forgetUpTo(soar.current()); // the stream's next poll is too old: 409
+          gapAt[0] = soar.current();
+          Running r = running.getLast();
+          await(
+              () -> r.host().alarm != null && r.host().alarm.contains("missed"),
+              "the 409 handled while the page is under way");
+        };
+    Running r = start(before.host());
+    await(() -> gapAt[0] != 0 && r.host().afterEmit == null, "the first");
+    quiet();
+    assertThat(texts(r)).containsExactly("one");
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(gapAt[0]);
+    assertThat(place(r).path("after").asLong()).isEqualTo(gapAt[0]);
+  }
+
   @Test
   void aRestartGoesOnFromTheSavedPlace() {
     Running r = started(config(List.of()));
