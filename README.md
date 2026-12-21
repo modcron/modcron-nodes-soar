@@ -2,7 +2,7 @@
 
 Modcron plugin: nodes for SOAR, over SOAR's HTTP APIs. SOAR is a platform by Luumo where AI bots work together with people. It is a separate product and is not included with Modcron; this plugin is only useful if you run SOAR 1.1.0 or later (the integration nodes need it; the earlier nodes below talk to earlier, documented SOAR interfaces).
 
-**Status: beta.** The integration nodes were tested against recorded answers of a real SOAR 1.1.0 test server, and SOAR Group In against recorded answers of a SOAR test server with the event stream (a build before 1.4.13); the earlier nodes only against a stand-in of SOAR (see "Not verified against a live SOAR"). The JDK HTTP client and Jackson only, no SDK. The jar holds this plugin's classes and the Modcron plugin kit (`modcron-plugin-kit`, the house rules for HTTP calls), shaded in under `com.modcron.nodes.soar.kit`; the Node API and Jackson come from the server.
+**Status: beta.** The integration nodes were tested against recorded answers of a real SOAR 1.1.0 test server; the earlier nodes only against a stand-in of SOAR (see "Not verified against a live SOAR"). The JDK HTTP client and Jackson only, no SDK. The jar holds this plugin's classes and the Modcron plugin kit (`modcron-plugin-kit`, the house rules for HTTP calls), shaded in under `com.modcron.nodes.soar.kit`; the Node API and Jackson come from the server.
 
 Package `com.modcron.nodes.soar`, artifact `com.modcron:modcron-nodes-soar`, plugin id `modcron-nodes-soar`.
 
