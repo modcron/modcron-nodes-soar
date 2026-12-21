@@ -45,16 +45,6 @@ final class EventStream {
   /** The event type of a group message. */
   static final String TYPE = "group.message";
 
-  /**
-   * Whether a cursor is in the order of event ids: SOAR's API promises it (every event of an answer
-   * has an id above its {@code after} and at most its {@code cursor}: one increasing counter). True: a node with no event id yet
-   * is ordered by its cursor, and a new node starts from SOAR's current cursor. False (if SOAR will
-   * not say so): a new node starts where the furthest node on the stream stands, and asks SOAR for
-   * its current cursor only when no node on the stream has a place. False is not kept working:
-   * a new node and a node after a 409 would then have no id to skip by (their tests say so), so
-   * it would need more than this switch.
-   */
-  static final boolean CURSOR_IN_ID_ORDER = true;
 
   /** How many long-polls SOAR lets one key hold open at once. */
   static final int SOAR_OPEN_POLLS = 16;
@@ -315,30 +305,30 @@ final class EventStream {
   }
 
   /**
-   * The order of positions, to find the one furthest behind: the last event id when there is one;
-   * else the cursor itself, which SOAR's note places in the same order (every event of an answer
-   * has an id above its {@code after} and at most its {@code cursor}); else (a cursor that is not
-   * a number) as far ahead as can be. The only place a cursor is compared with an id.
-   */
-  /**
-   * The id a fresh place at {@code cursor} has taken everything up to: the cursor itself when
-   * cursors are in the order of ids (SOAR's promise), so a page polled from further back for
-   * another node gives it nothing from before; else null.
+   * The id a fresh place at {@code cursor} has taken everything up to: the cursor itself, so a
+   * page polled from further back for another node gives it nothing from before; null for a
+   * cursor that is not a number.
    */
   static Long idAt(JsonNode cursor) {
-    if (!CURSOR_IN_ID_ORDER || cursor == null) {
+    if (cursor == null) {
       return null;
     }
     long o = order(new Position(cursor, null));
     return o == Long.MAX_VALUE ? null : o;
   }
 
+  /**
+   * The order of positions, to find the one furthest behind: the last event id when there is one;
+   * else the cursor itself, else (a cursor that is not a number) as far ahead as can be.
+   *
+   * <p>This and {@link #idAt} are the only places a cursor is compared with an event id. SOAR's
+   * API promises it may be: every event of an answer has an id above its {@code after} and at most
+   * its {@code cursor}, one increasing counter. A plugin that could not rely on that would need
+   * more than these two: a new node and a node after a 409 would have no id to skip by.
+   */
   static long order(Position p) {
     if (p.lastId() != null) {
       return p.lastId();
-    }
-    if (!CURSOR_IN_ID_ORDER) {
-      return Long.MAX_VALUE;
     }
     if (p.after() != null && p.after().canConvertToLong()) {
       return p.after().asLong();
@@ -406,21 +396,6 @@ final class EventStream {
       }
     }
     TriggerHost<?> host = ready.getFirst().host();
-    if (!fresh.isEmpty() && !CURSOR_IN_ID_ORDER) {
-      Position furthest = null;
-      for (Member m : ready) {
-        Position p = m.position();
-        if (!p.fresh() && p.lastId() != null && (furthest == null || p.lastId() > furthest.lastId())) {
-          furthest = p;
-        }
-      }
-      if (furthest != null) {
-        for (Member m : fresh) {
-          m.startAt(furthest.after(), furthest.lastId());
-        }
-        return;
-      }
-    }
     if (!fresh.isEmpty()) {
       // From now: SOAR answers a poll without `after` at once with its current cursor.
       JsonNode answer = call(host, ready, null, null, 0);
@@ -565,12 +540,9 @@ final class EventStream {
     if (status == 409 && body != null && body.has("current")) {
       JsonNode current = body.path("current");
       JsonNode oldest = body.path("oldest");
-      // Whether the place was above SOAR's current one (a restore): known only when cursors are in
-      // the order of ids; else null, and the words say both.
+      // Whether the place was above SOAR's current one (a restore).
       Boolean ahead =
-          !CURSOR_IN_ID_ORDER
-              ? null
-              : after != null && order(new Position(after, null)) > order(new Position(current, null));
+          after != null && order(new Position(after, null)) > order(new Position(current, null));
       for (Member m : ready) {
         if (after != null && after.equals(m.position().after())) {
           m.gap(oldest, current, ahead);
