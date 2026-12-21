@@ -374,6 +374,116 @@ class SoarGroupInTest {
   }
 
   @Test
+  void aQuietGroupStillMovesTheSavedCursorWithSoarsEmptyAnswers() {
+    // Review (S11): else a node whose groups are quiet would keep an old cursor and meet a false
+    // 409 once SOAR no longer keeps events that old.
+    Running r = started(config(List.of("g-1")));
+    long start = place(r).path("after").asLong();
+    soar.post("g-2", "anna", "elsewhere 1");
+    soar.post("g-2", "anna", "elsewhere 2");
+    long now = soar.current();
+    await(() -> place(r).path("after").asLong() == now, "the cursor moved with an empty answer");
+    assertThat(now).isGreaterThan(start);
+    assertThat(r.host().emitted).isEmpty();
+  }
+
+  @Test
+  void aPageIsOfferedOnlyToTheNodesWhoseGroupsItAskedFor() {
+    // Review (S16).
+    var f = Json.MAPPER.getNodeFactory();
+    var all = new EventStream.Page(f.numberNode(1), f.numberNode(2), null, List.of());
+    var some = new EventStream.Page(f.numberNode(1), f.numberNode(2), java.util.Set.of("g-1", "g-2"), List.of());
+    assertThat(all.covers(null)).isTrue();
+    assertThat(all.covers(java.util.Set.of("g-7"))).isTrue();
+    assertThat(some.covers(java.util.Set.of("g-1"))).isTrue();
+    assertThat(some.covers(java.util.Set.of("g-1", "g-2"))).isTrue();
+    assertThat(some.covers(java.util.Set.of("g-1", "g-3"))).isFalse();
+    assertThat(some.covers(null)).isFalse(); // a node on every group needs a page for every group
+  }
+
+  static void keptIds(TestHost<SoarGroupIn.Config> h, String json) {
+    h.context(Context.Level.NODE).set(SoarGroupIn.GROUPS_KEY, Json.MAPPER.readTree(json));
+  }
+
+  @Test
+  void aGroupSoarDoesNotKnowIsNotAskedForAgainWhenAnotherNodeJoinsWithIt() {
+    // Review (S17): the stream remembers SOAR's unknown groups, so a node that joins later with
+    // the same id (kept from an earlier start) does not bring the 404 back for everyone, gets
+    // its other groups (it got nothing before the fix), and is told in its own alarm.
+    TestHost<SoarGroupIn.Config> a = host(config(List.of("g-1", "g-9")));
+    keptIds(a, "{\"g-1\":\"g-1\",\"g-9\":\"g-9\"}");
+    Running first = start(a);
+    await(() -> first.host().alarm != null && first.host().alarm.contains("g-9"), "its alarm");
+    TestHost<SoarGroupIn.Config> b = host(config(List.of("g-9", "g-2")));
+    keptIds(b, "{\"g-9\":\"g-9\",\"g-2\":\"g-2\"}");
+    int from = soar.polls.size();
+    Running second = start(b);
+    awaitPlace(second);
+    soar.post("g-2", "anna", "for the second");
+    soar.post("g-1", "anna", "for the first");
+    await(() -> second.host().emitted.size() == 1 && first.host().emitted.size() == 1, "both");
+    quiet();
+    for (var q : soar.polls.subList(from, soar.polls.size())) {
+      assertThat(q.getOrDefault("groups", "")).doesNotContain("g-9");
+    }
+    assertThat(second.host().alarm).startsWith("SOAR has no group").contains("g-9");
+  }
+
+  @Test
+  void aPlaceSoarRefusesIsTheOnlyOneMovedOnTheOtherNodeKeepsItsPlace() {
+    // Review (S18).
+    Running old = started(config(List.of()));
+    stop(old);
+    soar.post("g-1", "anna", "gone");
+    soar.forgetUpTo(soar.current());
+    soar.post("g-1", "anna", "kept"); // after SOAR's oldest: the young node's place is fine
+    Running young = started(config(List.of()));
+    long youngAt = place(young).path("after").asLong();
+    Running again = start(old.host()); // polls from its old place: 409 for it only
+    await(() -> again.host().alarm != null && again.host().alarm.contains("missed"), "its gap");
+    soar.post("g-1", "anna", "new");
+    await(() -> young.host().emitted.size() == 1 && again.host().emitted.size() == 1, "new");
+    quiet();
+    assertThat(young.host().alarms).isEmpty();
+    assertThat(texts(young)).containsExactly("new");
+    assertThat(youngAt).isLessThan(place(young).path("after").asLong());
+  }
+
+  @Test
+  void aNodeWhoseQueueIsFullStepsOutAndCatchesUpWhileTheOtherGoesOn() throws Exception {
+    // Review (S19): a node that cannot take more pages steps out, so the shared poll goes on from
+    // the others' place (a long-poll) instead of asking SOAR again and again from the full node's.
+    Running slow = started(config(List.of()));
+    Running fast = started(config(List.of()));
+    var release = new java.util.concurrent.CountDownLatch(1);
+    slow.host().afterEmit =
+        () -> {
+          slow.host().afterEmit = null;
+          try {
+            release.await(); // its first hand-over hangs: its queue fills
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    List<String> sent = new ArrayList<>();
+    for (int i = 0; i < 12; i++) {
+      soar.post("g-1", "anna", "m" + i);
+      sent.add("m" + i);
+      int n = i + 1;
+      await(() -> fast.host().emitted.size() == n, "the fast node, page by page");
+    }
+    int before = soar.polls.size();
+    Thread.sleep(1000); // nothing new: the shared poll should wait at SOAR, not ask again and again
+    int during = soar.polls.size() - before;
+    release.countDown();
+    await(() -> slow.host().emitted.size() == 12, "the slow node catches up");
+    quiet();
+    assertThat(during).isLessThanOrEqualTo(3);
+    assertThat(texts(slow)).containsExactlyElementsOf(sent);
+    assertThat(texts(fast)).containsExactlyElementsOf(sent);
+  }
+
+  @Test
   void aRestartGoesOnFromTheSavedPlace() {
     Running r = started(config(List.of()));
     soar.post("g-1", "anna", "before");

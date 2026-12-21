@@ -197,13 +197,18 @@ final class EventStream {
   static EventStream join(SoarIntegrationService service, Member m) {
     String key = Integration.Shared.keyOf(service);
     EventStream s;
+    Set<String> known;
     synchronized (STREAMS) {
       s = STREAMS.get(key);
       if (s == null) {
         s = new EventStream(key, service);
         STREAMS.put(key, s);
       }
-      s.add(m);
+      known = s.add(m);
+    }
+    if (!known.isEmpty()) {
+      // SOAR said these are unknown when another node asked: this one is told too, at once.
+      m.unknown(known);
     }
     return s;
   }
@@ -238,14 +243,21 @@ final class EventStream {
     this.service = service;
   }
 
-  private void add(Member m) {
+  /** Adds a member; returns the groups it wants that SOAR already said it does not know. */
+  private Set<String> add(Member m) {
     lock.lock();
     try {
       members.add(m);
+      Set<String> hit = new TreeSet<>();
+      if (m.groups() != null) {
+        hit.addAll(m.groups());
+        hit.retainAll(dropped);
+      }
       if (thread == null) {
         thread = Thread.ofVirtual().name("soar-events").start(this::run);
       }
       nudgeFor(m);
+      return hit;
     } finally {
       lock.unlock();
     }
