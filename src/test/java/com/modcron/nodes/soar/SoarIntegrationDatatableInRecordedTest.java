@@ -331,7 +331,7 @@ class SoarIntegrationDatatableInRecordedTest {
 
   @Test
   void onAnOlderSoarTheNodeOnEveryTablePollsOnItsOwnSaidInOneDebugLine() {
-    EventStream.wildcardForTests = false;
+    // SOAR's recorded capabilities, as they are: version 1.4.13-SNAPSHOT
     var every = start(host(config(null, null, List.of(), false), -1));
     var open = start(host(config("orders", "Open", List.of(), false), -1));
     SoarGroupInTest.await(() -> place(every) != null && place(open) != null, "both from now");
@@ -341,6 +341,18 @@ class SoarIntegrationDatatableInRecordedTest {
         .singleElement()
         .satisfies(l -> assertThat(l).startsWith("debug: "));
     assertThat(every.host().alarm).isNull();
+  }
+
+  @Test
+  void onSoar1414TheNodeOnEveryTableSharesThePollChosenFromSoarsCapabilities() {
+    // Made up from the recording: the same capabilities with SOAR's version 1.4.14.
+    soar.changeCapabilities = b -> b.put("serverVersion", "1.4.14");
+    var every = start(host(config(null, null, List.of(), false), -1));
+    var open = start(host(config("orders", "Open", List.of(), false), -1));
+    SoarGroupInTest.await(() -> place(every) != null && place(open) != null, "both from now");
+    SoarGroupInTest.await(() -> soar.polls.getLast().getOrDefault("tables", "").equals("*,orders:Open"), "one poll for both");
+    assertThat(EventStream.running()).isEqualTo(1);
+    assertThat(every.host().logLines).noneMatch(l -> l.contains("poll of its own"));
   }
 
   @Test
