@@ -48,7 +48,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " it reads the event: a view that uses $now or $today can give a different entered"
             + " or left after an outage than it would have at the time. All SOAR event nodes"
             + " using the same service on this server share one connection to SOAR (on a SOAR"
-            + " that cannot yet ask for every table beside a view in one poll, a node on every"
+            + " that cannot ask for every table beside a view in one poll, a node on every"
             + " table has its own), as SOAR lets one key hold only 16 at once. Each node keeps"
             + " its own place in SOAR's stream in its context and saves it after each message the"
             + " flow took, so a restart, a deploy or a disable and enable goes on where it"
