@@ -365,6 +365,32 @@ class SoarIntegrationDatatableInRecordedTest {
   }
 
   @Test
+  void aListOfFeaturesWithoutTheTablesWildcardGivesTheNodeOnEveryTableItsOwnPoll() {
+    // Made up from the recording: events.datatables lists a feature, but not tables-wildcard.
+    soar.changeCapabilities =
+        b -> {
+          for (JsonNode c : b.path("capabilities")) {
+            if (c.path("id").asString("").equals("events.datatables")) {
+              ((tools.jackson.databind.node.ObjectNode) c).putArray("features").add("another-feature");
+            }
+          }
+          return b;
+        };
+    var every = start(host(config(null, null, List.of(), false), -1));
+    var open = start(host(config("orders", "Open", List.of(), false), -1));
+    SoarGroupInTest.await(() -> place(every) != null && place(open) != null, "both from now");
+    assertThat(EventStream.running()).isEqualTo(2);
+    assertThat(every.host().logLines).filteredOn(l -> l.contains("poll of its own")).hasSize(1);
+    assertThat(soar.polls).noneMatch(q -> q.getOrDefault("tables", "").contains("*"));
+    var f = Json.MAPPER;
+    assertThat(
+            EventStream.tablesWildcard(
+                f.readTree(
+                    "{\"capabilities\":[{\"id\":\"events.datatables\",\"features\":[\"another-feature\"]}]}")))
+        .isFalse();
+  }
+
+  @Test
   void whetherASoarTakesEveryTableGoesBySoarsFeatureOnDatatableEvents() {
     var f = Json.MAPPER;
     String with =
