@@ -42,11 +42,15 @@ import tools.jackson.databind.node.ObjectNode;
             + " announce and log groups; never direct messages), or in every group. To use it:"
             + " (1) SOAR 1.4.13 or later; (2) the SOAR integration service you already use for"
             + " SOAR Group and SOAR Bot (integration), with no new sign-in; (3) in SOAR → Settings"
-            + " → Modcron, switch on Group messages (events) for this integration; (4) choose the"
-            + " groups, or none for every group; (5) deploy: the first deploy starts from now, so"
-            + " messages posted before it are not sent. When the node starts, its alarm says in"
+            + " → Modcron, Group messages (events) must be on for this integration (a SOAR that"
+            + " gains it starts with it on); (4) choose the groups, or none for every group; (5)"
+            + " deploy: the first deploy starts from now, so only messages posted after it come"
+            + " (the node log says \"Listening to ... from now\"). Posts made through this"
+            + " integration (by SOAR Group or SOAR Bot (integration) with the same key) are left"
+            + " out, so a test post from a Modcron flow sends nothing: post in SOAR as a person,"
+            + " or switch on Also posts made through this integration. When the node starts, its alarm says in"
             + " words what is off: a SOAR older than 1.4.13, Group messages (events) switched off,"
-            + " or a group SOAR does not know. It reads SOAR's event stream through the integration"
+            + " a group SOAR does not know, or a key SOAR refuses. It reads SOAR's event stream through the integration"
             + " API (capability events.group-messages). The payload is {group,"
             + " groupId, sender, senderKind, text, attachments, messageId, seq, replyTo, sentAt,"
             + " eventId, viaIntegration} and the tag is group. Attachments come by reference:"
@@ -70,7 +74,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " until the node is reset or its flow deployed. The same if SOAR's position went"
             + " back (SOAR restored from a backup). The node has no error output: while SOAR"
             + " cannot be reached (no connection, a timeout, 429, any 5xx) it keeps trying,"
-            + " waiting longer each time but at most 15 minutes, with its alarm raised; a refused"
+            + " waiting longer each time but at most 15 minutes, with its alarm raised (a 429 just"
+            + " after a restart is first tried again quietly for a minute); a refused"
             + " key (401), the capability switched off (403, named) or a group SOAR does not know"
             + " (404, named: it is left out, the other groups go on) raise the alarm in words."
             + " The key never appears in a message, an error or the log.")
@@ -128,22 +133,24 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
                       + " former name) is looked up once when the node starts.")
           List<String> groups,
       @Field(
-              label = "Also SOAR's own messages (such as a rename)",
-              kind = FieldKind.BOOLEAN,
-              defaultValue = "false",
-              help =
-                  "On: the messages SOAR itself posts in a group (senderKind system: a rename,"
-                      + " members added or removed) are sent too. Off: they are left out.")
-          Boolean soarMessages,
-      @Field(
               label = "Also posts made through this integration",
               kind = FieldKind.BOOLEAN,
               defaultValue = "false",
               help =
                   "On: posts made through this integration (viaIntegration true: sent by SOAR"
                       + " Group or SOAR Bot (integration) with this service's key) are sent too."
-                      + " Off, so a flow that answers does not trigger itself.")
-          Boolean integrationPosts) {}
+                      + " Off, so a flow that answers does not trigger itself. To try the node"
+                      + " with a post from Modcron, switch this on, or post in SOAR as a person.")
+          Boolean integrationPosts,
+      @Field(
+              label = "Also SOAR's own messages (such as a rename)",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              help =
+                  "On: the messages SOAR itself posts in a group (senderKind system: a rename,"
+                      + " members added or removed) are sent too. Off: they are left out.")
+          Boolean soarMessages) {}
+
 
   private volatile Reader reader;
 
@@ -549,6 +556,24 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         }
       }
       List<String> missing = new ArrayList<>();
+      boolean unnamed = false;
+      for (String id : ids.values()) {
+        unnamed |= !names.containsKey(id);
+      }
+      if (open.isEmpty() && unnamed) {
+        // Chosen by id (from the live list): the names only for the node's words, best effort.
+        try {
+          JsonNode list = groupList();
+          for (JsonNode g : list.path("groups")) {
+            String id = g.path("id").asString("");
+            if (ids.containsValue(id)) {
+              names.put(id, g.path("name").asString(""));
+            }
+          }
+        } catch (NodeError | Overloaded e) {
+          // the ids then
+        }
+      }
       if (!open.isEmpty()) {
         JsonNode list;
         try {
@@ -613,6 +638,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     private String idOf(JsonNode list, String value) {
       for (JsonNode g : list.path("groups")) {
         if (value.equals(g.path("id").asString(""))) {
+          names.put(value, g.path("name").asString(""));
           return value;
         }
       }
@@ -858,6 +884,26 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         planned = p;
       }
       save(p);
+      host.log().info("Listening to " + following() + " from now");
+    }
+
+    /** What the node follows, in words: 'client-x', 'client-x' and 'ops', or every group. */
+    private String following() {
+      Set<String> mine;
+      synchronized (this) {
+        mine = groups;
+      }
+      if (mine == null) {
+        return "every group";
+      }
+      List<String> shown = new ArrayList<>();
+      for (String id : mine) {
+        String n = names.get(id);
+        shown.add("'" + (n == null || n.isEmpty() ? id : n) + "'");
+      }
+      return shown.size() == 1
+          ? shown.getFirst()
+          : String.join(", ", shown.subList(0, shown.size() - 1)) + " and " + shown.getLast();
     }
 
     @Override

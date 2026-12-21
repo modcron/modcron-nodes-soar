@@ -284,6 +284,7 @@ class SoarGroupInTest {
   void twoNodesOnOneServiceShareOnePollAndEachGetsItsOwnGroups() {
     Running x = started(config(List.of("g-1")));
     Running ops = started(config(List.of("g-2")));
+    assertThat(x.host().logLines).contains("info: Listening to 'client-x' from now");
     soar.post("g-1", "anna", "for x");
     soar.post("g-2", "anna", "for ops");
     await(() -> x.host().emitted.size() == 1 && ops.host().emitted.size() == 1, "one each");

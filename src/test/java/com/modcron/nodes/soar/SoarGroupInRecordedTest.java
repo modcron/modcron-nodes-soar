@@ -40,6 +40,7 @@ class SoarGroupInRecordedTest {
     EventStream.waitSeconds = 30;
     EventStream.testWait = null;
     EventStream.startLimit = EventStream.MAX_LIMIT;
+    EventStream.quiet429 = Duration.ofSeconds(60).plus(EventStream.ANSWER_GRACE);
     SoarGroupIn.testWait = null;
     SoarGroupInTest.await(() -> EventStream.running() == 0, "every stream ended");
     for (SoarGroupInTest.Running r : running) {
@@ -49,7 +50,7 @@ class SoarGroupInRecordedTest {
 
   TestHost<SoarGroupIn.Config> host(List<String> groups, boolean systemNotes, boolean ownPosts) {
     TestHost<SoarGroupIn.Config> h =
-        new TestHost<>(new SoarGroupIn.Config("soar", groups, systemNotes, ownPosts));
+        new TestHost<>(new SoarGroupIn.Config("soar", groups, ownPosts, systemNotes));
     h.services.put("soar", soar.service());
     return h;
   }
@@ -115,6 +116,7 @@ class SoarGroupInRecordedTest {
     assertThat(place(r).path("after").asLong()).isEqualTo(1);
     assertThat(place(r).path("lastId").asLong()).isEqualTo(1);
     assertThat(r.host().alarm).isNull(); // SOAR's build gives 1.4.12-SNAPSHOT but lists the capability
+    assertThat(r.host().logLines).contains("info: Listening to every group from now");
   }
 
   @Test
@@ -296,14 +298,29 @@ class SoarGroupInRecordedTest {
   }
 
   @Test
-  void theSeventeenthPollIsAnOutageInWordsThatNameTheLimit() {
-    soar.then("events-429-17th-poll");
+  void aSeventeenthPollRightAfterARestartIsTriedAgainQuietly() {
+    soar.then("events-429-17th-poll", "events-429-17th-poll");
     var h = host(List.of(), false, false);
     placeAt(h, 8);
     var r = start(h);
     awaitScript();
-    assertThat(r.host().alarms).anyMatch(a -> a.contains("16 event polls at once"));
-    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "a try after the wait");
+    SoarGroupInTest.await(() -> soar.polls.size() >= 3, "a poll after the 429s");
+    assertThat(r.host().alarms).isEmpty();
+  }
+
+  @Test
+  void seventeenthPollsThatLastRaiseTheAlarmNamingTheLimit() {
+    EventStream.quiet429 = Duration.ofMillis(300);
+    for (int i = 0; i < 12; i++) {
+      soar.then("events-429-17th-poll");
+    }
+    var h = host(List.of(), false, false);
+    placeAt(h, 8);
+    var r = start(h);
+    SoarGroupInTest.await(
+        () -> r.host().alarms.stream().anyMatch(a -> a.contains("16 event polls at once")),
+        "the alarm");
+    awaitScript();
     SoarGroupInTest.await(() -> r.host().alarm == null, "the alarm cleared by a poll that worked");
   }
 

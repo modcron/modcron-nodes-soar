@@ -81,6 +81,12 @@ final class EventStream {
   /** The wait after a refusal that waiting will not fix by itself (a refused key, a bad request). */
   static final Duration REFUSED_WAIT = Duration.ofSeconds(60);
 
+  /**
+   * How long 429s are tried again quietly before the alarm: longer than SOAR holds a poll (60 s)
+   * plus the grace, so the polls of a server restarted a moment ago have ended.
+   */
+  static volatile Duration quiet429 = Duration.ofSeconds(60).plus(ANSWER_GRACE);
+
   /** Tests only: waits between tries are this long instead when set. */
   static volatile Duration testWait;
 
@@ -232,6 +238,7 @@ final class EventStream {
   private boolean wake;
   private int limit = startLimit;
   private int outageTries;
+  private long throttledSince;
   private Member lastBase;
 
   private EventStream(String key, SoarIntegrationService service) {
@@ -501,6 +508,7 @@ final class EventStream {
         KitAnswer a = http.send(get)) {
       JsonNode j = Integration.json(a);
       outageTries = 0;
+      throttledSince = 0;
       for (Member m : ready) {
         m.fine();
       }
@@ -589,6 +597,20 @@ final class EventStream {
     boolean outage = f.kind().outage();
     String words = f.getMessage();
     if (status == 429) {
+      // Right after a fast restart or deploy the old polls stay open at SOAR up to their wait:
+      // tried again quietly, with the alarm only once it lasts longer than such a poll can.
+      long now = System.nanoTime();
+      if (throttledSince == 0) {
+        throttledSince = now;
+      }
+      if (now - throttledSince < quiet429.toNanos()) {
+        Duration w = Duration.ofSeconds(5);
+        if (f.retryAfter() != null && f.retryAfter().compareTo(w) > 0) {
+          w = f.retryAfter();
+        }
+        idle(w);
+        return;
+      }
       words =
           words
               + " (SOAR lets one integration key hold "
