@@ -718,14 +718,16 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           } catch (Overloaded busy) {
             handing = false;
             if (start.lastId() == null && at.lastId() != null) {
-              save(at);
+              save(mine, at);
             }
             busy(busy);
             return;
           }
           at = new EventStream.Position(at.after(), id);
           try {
-            save(at);
+            if (!save(mine, at)) {
+              return; // SOAR refused the place meanwhile (409): its new place stays
+            }
           } finally {
             handing = false;
           }
@@ -733,13 +735,11 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           at = new EventStream.Position(at.after(), id);
         }
       }
-      synchronized (this) {
-        if (epoch != mine) {
-          return;
+      if (save(mine, start.after(page))) {
+        synchronized (this) {
+          busyWait = BUSY_FIRST;
         }
-        busyWait = BUSY_FIRST;
       }
-      save(start.after(page));
     }
 
     /** Whether an event goes into the flow; a rename note refreshes the group's name either way. */
@@ -802,11 +802,21 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
       return v == null ? Json.MAPPER.nullNode() : v.deepCopy();
     }
 
-    /** Saves the place; a full context keeps it in memory and says so, and nothing is lost. */
-    private void save(EventStream.Position p) {
-      synchronized (this) {
-        saved = p;
+    /**
+     * Saves the place unless SOAR refused the node's place since {@code mine} (a 409 moved it on:
+     * the place written then must stay). False if it was not saved.
+     */
+    private synchronized boolean save(int mine, EventStream.Position p) {
+      if (epoch != mine) {
+        return false;
       }
+      save(p);
+      return true;
+    }
+
+    /** Saves the place; a full context keeps it in memory and says so, and nothing is lost. */
+    private synchronized void save(EventStream.Position p) {
+      saved = p;
       try {
         host.context(Context.Level.NODE).set(PLACE_KEY, place(soar, p));
         if (contextWords != null) {
@@ -874,7 +884,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
 
     @Override
     public void startAt(JsonNode cursor) {
-      startAt(cursor, null);
+      startAt(cursor, EventStream.idAt(cursor));
     }
 
     @Override
@@ -921,7 +931,8 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
 
     @Override
     public void gap(JsonNode oldest, JsonNode current, Boolean ahead) {
-      EventStream.Position p = new EventStream.Position(current.deepCopy(), null);
+      EventStream.Position p =
+          new EventStream.Position(current.deepCopy(), EventStream.idAt(current));
       synchronized (this) {
         queue.clear();
         planned = p;
@@ -943,8 +954,10 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
                         + " now."
                         + HOW_TO_CLEAR;
       }
+      synchronized (this) {
+        save(p);
+      }
       host.log().warn(gapWords);
-      save(p);
       showAlarm();
     }
 

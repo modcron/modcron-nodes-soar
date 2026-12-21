@@ -50,7 +50,9 @@ final class EventStream {
    * has an id above its {@code after} and at most its {@code cursor}: one increasing counter). True: a node with no event id yet
    * is ordered by its cursor, and a new node starts from SOAR's current cursor. False (if SOAR will
    * not say so): a new node starts where the furthest node on the stream stands, and asks SOAR for
-   * its current cursor only when no node on the stream has a place.
+   * its current cursor only when no node on the stream has a place. False is not kept working:
+   * a new node and a node after a 409 would then have no id to skip by (their tests say so), so
+   * it would need more than this switch.
    */
   static final boolean CURSOR_IN_ID_ORDER = true;
 
@@ -318,6 +320,19 @@ final class EventStream {
    * has an id above its {@code after} and at most its {@code cursor}); else (a cursor that is not
    * a number) as far ahead as can be. The only place a cursor is compared with an id.
    */
+  /**
+   * The id a fresh place at {@code cursor} has taken everything up to: the cursor itself when
+   * cursors are in the order of ids (SOAR's promise), so a page polled from further back for
+   * another node gives it nothing from before; else null.
+   */
+  static Long idAt(JsonNode cursor) {
+    if (!CURSOR_IN_ID_ORDER || cursor == null) {
+      return null;
+    }
+    long o = order(new Position(cursor, null));
+    return o == Long.MAX_VALUE ? null : o;
+  }
+
   static long order(Position p) {
     if (p.lastId() != null) {
       return p.lastId();

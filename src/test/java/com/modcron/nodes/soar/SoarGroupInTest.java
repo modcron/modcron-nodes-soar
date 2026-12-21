@@ -240,6 +240,65 @@ class SoarGroupInTest {
   }
 
   @Test
+  void aNodeStartedWhileAnotherIsHeldBackGetsNothingFromBeforeItStarted() {
+    // Found by review: the stream polls from the held node's place; the new node must skip it.
+    Running busy = started(config(List.of("g-1")));
+    busy.host().backedUp = "the inbox of gate is closed for want of memory";
+    soar.post("g-1", "anna", "old1");
+    soar.post("g-1", "anna", "old2");
+    Running late = started(config(List.of("g-1")));
+    soar.post("g-1", "anna", "new");
+    busy.host().backedUp = null;
+    await(() -> busy.host().emitted.size() == 3, "the held node catches up");
+    await(() -> late.host().emitted.size() >= 1, "the new node's message");
+    quiet();
+    assertThat(texts(busy)).containsExactly("old1", "old2", "new");
+    assertThat(texts(late)).containsExactly("new");
+  }
+
+  @Test
+  void aNodeStartedBeforeAnotherRestartsFarBehindGetsNothingFromBeforeItStarted() {
+    Running behind = started(config(List.of()));
+    stop(behind);
+    soar.post("g-1", "anna", "old1");
+    soar.post("g-2", "anna", "old2");
+    Running fresh = started(config(List.of()));
+    Running again = start(behind.host()); // polls from its old place, behind the fresh node's
+    await(() -> again.host().emitted.size() == 2, "the restarted node catches up");
+    soar.post("g-1", "anna", "new");
+    await(() -> again.host().emitted.size() == 3 && fresh.host().emitted.size() >= 1, "new");
+    quiet();
+    assertThat(texts(again)).containsExactly("old1", "old2", "new");
+    assertThat(texts(fresh)).containsExactly("new");
+  }
+
+  @Test
+  void aPlaceSoarRefusedWhileAMessageWasHandedOverIsNotWrittenBackOver() {
+    // Found by review: a 409 between an emit and the save after it must win.
+    Running r = started(config(List.of()));
+    long[] gapAt = new long[1];
+    r.host().afterEmit =
+        () -> {
+          r.host().afterEmit = null;
+          soar.post("g-1", "anna", "later");
+          soar.forgetUpTo(soar.current()); // the stream's next poll is now too old: 409
+          gapAt[0] = soar.current();
+          await(
+              () -> r.host().alarm != null && r.host().alarm.contains("missed"),
+              "the 409 handled while this hand-over waits");
+        };
+    soar.post("g-1", "anna", "first");
+    await(() -> r.host().emitted.size() == 1 && r.host().afterEmit == null, "the first");
+    quiet();
+    assertThat(place(r).path("after").asLong()).isEqualTo(gapAt[0]);
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(gapAt[0]);
+    long next = soar.post("g-1", "anna", "after the gap");
+    await(() -> r.host().emitted.size() == 2, "the one after the gap");
+    assertThat(texts(r)).containsExactly("first", "after the gap");
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(next);
+  }
+
+  @Test
   void aRestartGoesOnFromTheSavedPlace() {
     Running r = started(config(List.of()));
     soar.post("g-1", "anna", "before");
