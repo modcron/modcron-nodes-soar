@@ -225,13 +225,19 @@ class SoarGroupInTest {
     Running busy = started(config(List.of("g-1")));
     Running other = started(config(List.of("g-1")));
     busy.host().backedUp = "the inbox of gate is closed for want of memory";
+    // The held node's refusal is slow, so the other node finishes first: the busy node's log line
+    // comes after (the test once asserted it at once and went red when the held node was late).
+    busy.host().beforeRefusal = () -> quiet();
     soar.post("g-1", "anna", "a");
     soar.post("g-1", "anna", "b");
     await(() -> other.host().emitted.size() == 2, "the other node goes on");
     soar.post("g-1", "anna", "c");
     await(() -> other.host().emitted.size() == 3, "the other node goes on");
+    await(
+        () -> busy.host().logLines.stream().anyMatch(l -> l.contains("the flow is backed up")),
+        "the held node's refusal in its log");
     assertThat(busy.host().emitted).isEmpty();
-    assertThat(busy.host().logLines).anyMatch(l -> l.contains("the flow is backed up"));
+    busy.host().beforeRefusal = null;
     busy.host().backedUp = null;
     await(() -> busy.host().emitted.size() == 3, "the held node catches up");
     quiet();
