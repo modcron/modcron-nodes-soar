@@ -50,10 +50,28 @@ final class EventStream {
   static final String RECORD = "datatable.record";
 
   /**
-   * Whether a node on every table polls on its own (its own long-poll for the key, of SOAR's 16):
-   * needed while SOAR cannot ask for every table and some table's view in one poll.
+   * The first SOAR whose {@code tables=} takes {@code *} (every table, next to other entries); null
+   * while no released SOAR has it. On an older SOAR a node on every table polls on its own (one
+   * more of SOAR's 16 polls per key), without a word beyond one debug line.
    */
-  static final boolean ALL_TABLES_OWN_POLL = true;
+  static final String TABLES_WILDCARD_SINCE = null;
+
+  /** Tests only: when set, whether every SOAR takes {@code tables=*}. */
+  static volatile Boolean wildcardForTests;
+
+  /** Whether the SOAR whose capabilities these are takes {@code tables=*}. */
+  static boolean tablesWildcard(JsonNode caps) {
+    if (wildcardForTests != null) {
+      return wildcardForTests;
+    }
+    return TABLES_WILDCARD_SINCE != null
+        && caps != null
+        && !EventReader.older(caps.path("serverVersion").asString(""), TABLES_WILDCARD_SINCE)
+        && !caps.path("serverVersion").asString("").isBlank();
+  }
+
+  /** The {@code tables=} entry for every table. */
+  static final String EVERY_TABLE = "*";
 
   /**
    * Whether each event type polls on its own: needed only if SOAR's {@code groups=} and {@code
@@ -65,8 +83,8 @@ final class EventStream {
    * Which poll of its service a member joins: one for all, unless a switch above splits them. The
    * place each member keeps is the same whatever poll it is on.
    */
-  static String laneOf(String type, Set<String> entries) {
-    if (ALL_TABLES_OWN_POLL && RECORD.equals(type) && entries == null) {
+  static String laneOf(String type, Set<String> entries, boolean wildcard) {
+    if (!wildcard && RECORD.equals(type) && entries == null) {
       return "every-table";
     }
     return ONE_POLL_PER_TYPE ? type : "";
@@ -175,7 +193,9 @@ final class EventStream {
         return false;
       }
       Set<String> asked = TYPE.equals(type) ? groups : tables;
-      return asked == null || (wanted != null && asked.containsAll(wanted));
+      return asked == null
+          || (RECORD.equals(type) && asked.contains(EVERY_TABLE))
+          || (wanted != null && asked.containsAll(wanted));
     }
   }
 
@@ -244,8 +264,8 @@ final class EventStream {
   private static final Map<String, EventStream> STREAMS = new HashMap<>();
 
   /** Joins the stream of this service, starting it if it is the first member. */
-  static EventStream join(SoarIntegrationService service, Member m) {
-    String lane = laneOf(m.type(), m.entries());
+  static EventStream join(SoarIntegrationService service, Member m, boolean wildcard) {
+    String lane = laneOf(m.type(), m.entries(), wildcard);
     String key = Integration.Shared.keyOf(service) + (lane.isEmpty() ? "" : " " + lane);
     EventStream s;
     Set<String> known;
@@ -552,6 +572,16 @@ final class EventStream {
     try {
       for (String t : List.copyOf(types)) {
         if (every.contains(t)) {
+          // A node on every table beside nodes on tables or views (on its own poll unless this
+          // SOAR takes tables=*): every table, plus the others' entries for their view matching.
+          if (RECORD.equals(t) && per.containsKey(t)) {
+            Set<String> e = new TreeSet<>(per.get(t));
+            e.removeAll(dropped.getOrDefault(t, Set.of()));
+            if (!e.isEmpty()) {
+              e.add(EVERY_TABLE);
+              asked.put(t, e);
+            }
+          }
           continue;
         }
         Set<String> e = new TreeSet<>(per.getOrDefault(t, Set.of()));

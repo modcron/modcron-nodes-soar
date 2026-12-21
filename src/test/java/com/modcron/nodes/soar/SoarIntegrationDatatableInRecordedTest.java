@@ -43,6 +43,7 @@ class SoarIntegrationDatatableInRecordedTest {
     EventStream.waitSeconds = 30;
     EventStream.testWait = null;
     EventReader.testWait = null;
+    EventStream.wildcardForTests = null;
     SoarGroupInTest.await(() -> EventStream.running() == 0, "every stream ended");
     for (Running r : running) {
       assertThat(String.join("\n", r.host().logLines)).doesNotContain(FakeEvents.KEY);
@@ -278,11 +279,68 @@ class SoarIntegrationDatatableInRecordedTest {
 
   @Test
   void aNodeOnEveryTablePollsOnItsOwnBesideTheOthers() {
+    EventStream.wildcardForTests = false;
     var every = start(host(config(null, null, List.of(), false), -1));
     var group = startGroupIn(host(new SoarGroupIn.Config("soar", List.of(), false, false), -1));
     SoarGroupInTest.await(() -> place(every) != null && place(group) != null, "both from now");
     assertThat(EventStream.running()).isEqualTo(2);
     assertThat(every.host().logLines).contains("info: Listening to every table from now");
+  }
+
+  @Test
+  void onASoarThatTakesEveryTableANodeOnEveryTableSharesThePollWithAViewNode() {
+    EventStream.wildcardForTests = true;
+    soar.then(D + "events-dt-star-and-view");
+    soar.when = q -> "*,orders:Open".equals(q.get("tables"));
+    var every = start(host(config(null, null, List.of(), true), 0));
+    var open = start(host(config("orders", "Open", List.of(), true), 0));
+    awaitScript();
+    assertThat(EventStream.running()).isEqualTo(1);
+    assertThat(changes(every)).containsExactly("1:inserted", "1:inserted", "1:updated");
+    assertThat(payload(every, 0).path("table").asString()).isEqualTo("tickets");
+    assertThat(payload(every, 1).path("table").asString()).isEqualTo("orders");
+    assertThat(changes(open)).containsExactly("1:entered", "1:left");
+    assertThat(every.host().logLines).noneMatch(l -> l.contains("poll of its own"));
+  }
+
+  @Test
+  void everyTableBesideAPlainTableGivesEachNodeItsChangesOnce() {
+    EventStream.wildcardForTests = true;
+    soar.then(D + "events-dt-star-and-plain-table");
+    soar.when = q -> "*,orders".equals(q.get("tables"));
+    var every = start(host(config(null, null, List.of(), true), 0));
+    var orders = start(host(config("orders", null, List.of(), true), 0));
+    awaitScript();
+    assertThat(every.host().emitted).hasSize(3);
+    assertThat(changes(orders)).containsExactly("1:inserted", "1:updated");
+  }
+
+  @Test
+  void anUnknownTableBesideEveryTableIsLeftOutAndEveryTableGoesOn() {
+    EventStream.wildcardForTests = true;
+    soar.then(D + "events-dt-star-404-unknown-table");
+    soar.when = q -> "*,invoices".equals(q.get("tables"));
+    var every = start(host(config(null, null, List.of(), false), 0));
+    var invoices = start(host(config("invoices", null, List.of(), false), 0));
+    awaitScript();
+    SoarGroupInTest.await(() -> invoices.host().alarm != null, "its alarm");
+    assertThat(invoices.host().alarm).startsWith("SOAR has no table 'invoices'");
+    assertThat(every.host().alarm).isNull();
+    SoarGroupInTest.await(() -> !soar.polls.getLast().containsKey("tables"), "every table alone");
+  }
+
+  @Test
+  void onAnOlderSoarTheNodeOnEveryTablePollsOnItsOwnSaidInOneDebugLine() {
+    EventStream.wildcardForTests = false;
+    var every = start(host(config(null, null, List.of(), false), -1));
+    var open = start(host(config("orders", "Open", List.of(), false), -1));
+    SoarGroupInTest.await(() -> place(every) != null && place(open) != null, "both from now");
+    assertThat(EventStream.running()).isEqualTo(2);
+    assertThat(every.host().logLines)
+        .filteredOn(l -> l.contains("poll of its own"))
+        .singleElement()
+        .satisfies(l -> assertThat(l).startsWith("debug: "));
+    assertThat(every.host().alarm).isNull();
   }
 
   @Test

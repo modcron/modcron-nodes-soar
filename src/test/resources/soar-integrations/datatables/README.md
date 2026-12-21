@@ -25,3 +25,6 @@ Each file is `{request, response}`. The key is masked as `mck_…`.
 | `events-dt-404-unknown-table.json`, `events-dt-404-unknown-view-and-table.json` | 404 with `unknown` |
 | `datatables-404-table.json`, `datatables-404-record.json`, `datatables-400-bad-filter.json` | errors of the calls |
 | `events-dt-409-cursor-too-old.json` | a place whose next event (a record) is past the time the server keeps events |
+| `events-dt-star-and-view.json` | from a later build: `tables=*,orders:Open`, every table plus the view's matching (a second table `tickets`; one name in the two files above changed to `ben`) |
+| `events-dt-star-and-plain-table.json` | `tables=orders,*`: both entries appear for a change to `orders` |
+| `events-dt-star-404-unknown-table.json` | `tables=*,invoices`: 404 for the unknown table next to `*` |

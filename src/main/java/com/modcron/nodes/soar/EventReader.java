@@ -312,7 +312,20 @@ abstract class EventReader implements EventStream.Member {
       if (stopped) {
         return;
       }
-      stream = EventStream.join(service, this);
+      boolean wildcard = false;
+      if (EventStream.RECORD.equals(type()) && wantedEntries() == null) {
+        JsonNode caps = null;
+        try {
+          caps = Integration.Shared.capabilities(host, service);
+        } catch (NodeError | Overloaded e) {
+          // an older SOAR then: its own poll
+        }
+        wildcard = EventStream.tablesWildcard(caps);
+        if (!wildcard) {
+          host.log().debug("This SOAR cannot ask for every table beside a view in one poll: this node has a poll of its own");
+        }
+      }
+      stream = EventStream.join(service, this, wildcard);
       if (stopped) {
         stream.leave(this);
         return;

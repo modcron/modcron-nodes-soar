@@ -1,0 +1,120 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=0&wait=0&tables=orders,*",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 3,
+      "events": [
+        {
+          "id": 1,
+          "type": "datatable.record",
+          "at": "2026-12-21T04:20:47.770Z",
+          "table": "tickets",
+          "change": "inserted",
+          "matched": [
+            {
+              "table": "tickets",
+              "view": null,
+              "change": "inserted"
+            }
+          ],
+          "record": 1,
+          "version": 1,
+          "by": "integration:modcron",
+          "after": {
+            "subject": "Printer on fire",
+            "prio": "high",
+            "#": 1,
+            "createdAt": "2026-12-21T04:20:47.770Z",
+            "createdBy": "integration:modcron"
+          },
+          "before": null,
+          "viaIntegration": true
+        },
+        {
+          "id": 2,
+          "type": "datatable.record",
+          "at": "2026-12-21T04:20:47.789Z",
+          "table": "orders",
+          "change": "inserted",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "inserted"
+            },
+            {
+              "table": "orders",
+              "view": null,
+              "change": "inserted"
+            }
+          ],
+          "record": 1,
+          "version": 1,
+          "by": "anna",
+          "after": {
+            "title": "Invoice 118",
+            "status": "open",
+            "pin": "••••••",
+            "#": 1,
+            "createdAt": "2026-12-21T04:20:47.789Z",
+            "createdBy": "anna"
+          },
+          "before": null,
+          "viaIntegration": true
+        },
+        {
+          "id": 3,
+          "type": "datatable.record",
+          "at": "2026-12-21T04:20:47.805Z",
+          "table": "orders",
+          "change": "updated",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "updated"
+            },
+            {
+              "table": "orders",
+              "view": null,
+              "change": "updated"
+            }
+          ],
+          "record": 1,
+          "version": 2,
+          "by": "ben",
+          "after": {
+            "title": "Invoice 118",
+            "status": "done",
+            "pin": "••••••",
+            "#": 1,
+            "createdAt": "2026-12-21T04:20:47.789Z",
+            "createdBy": "anna",
+            "updatedAt": "2026-12-21T04:20:47.805Z",
+            "updatedBy": "ben"
+          },
+          "before": {
+            "title": "Invoice 118",
+            "status": "open",
+            "pin": "••••••",
+            "#": 1,
+            "createdAt": "2026-12-21T04:20:47.789Z",
+            "createdBy": "anna"
+          },
+          "viaIntegration": false
+        }
+      ]
+    }
+  }
+}
