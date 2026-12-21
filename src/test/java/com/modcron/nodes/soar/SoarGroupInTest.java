@@ -247,7 +247,7 @@ class SoarGroupInTest {
 
   @Test
   void aNodeStartedWhileAnotherIsHeldBackGetsNothingFromBeforeItStarted() {
-    // Found by review: the stream polls from the held node's place; the new node must skip it.
+    // The stream polls from the held node's place; the new node must skip it.
     Running busy = started(config(List.of("g-1")));
     busy.host().backedUp = "the inbox of gate is closed for want of memory";
     soar.post("g-1", "anna", "old1");
@@ -280,7 +280,7 @@ class SoarGroupInTest {
 
   @Test
   void aPlaceSoarRefusedWhileAMessageWasHandedOverIsNotWrittenBackOver() {
-    // Found by review: a 409 between an emit and the save after it must win.
+    // A 409 between an emit and the save after it must win.
     Running r = started(config(List.of()));
     long[] gapAt = new long[1];
     r.host().afterEmit =
@@ -316,7 +316,7 @@ class SoarGroupInTest {
 
   @Test
   void aStopBetweenTwoMessagesOfOnePageSavesThePlaceAtTheFirst() {
-    // Found by review: each message's own save, not only the page's, must count.
+    // Each message's own save, not only the page's, must count.
     Running before = behindBy("one", "two");
     long first = soar.current() - 3; // the counter moves by 3
     var stopped = new java.util.concurrent.CompletableFuture<JsonNode>();
@@ -351,7 +351,7 @@ class SoarGroupInTest {
 
   @Test
   void aPageUnderWayThatMeetsA409SendsAndSavesNothingMoreOfIt() {
-    // Found by review: the rest of the old page must not go on after SOAR refused the place.
+    // The rest of the old page must not go on after SOAR refused the place.
     Running before = behindBy("one", "two", "three");
     long[] gapAt = new long[1];
     before.host().afterEmit =
@@ -375,7 +375,7 @@ class SoarGroupInTest {
 
   @Test
   void aQuietGroupStillMovesTheSavedCursorWithSoarsEmptyAnswers() {
-    // Review (S11): else a node whose groups are quiet would keep an old cursor and meet a false
+    // Else a node whose groups are quiet would keep an old cursor and meet a false
     // 409 once SOAR no longer keeps events that old.
     Running r = started(config(List.of("g-1")));
     long start = place(r).path("after").asLong();
@@ -389,7 +389,6 @@ class SoarGroupInTest {
 
   @Test
   void aPageIsOfferedOnlyToTheNodesWhoseGroupsItAskedFor() {
-    // Review (S16).
     var f = Json.MAPPER.getNodeFactory();
     var all = new EventStream.Page(f.numberNode(1), f.numberNode(2), null, List.of());
     var some = new EventStream.Page(f.numberNode(1), f.numberNode(2), java.util.Set.of("g-1", "g-2"), List.of());
@@ -407,7 +406,7 @@ class SoarGroupInTest {
 
   @Test
   void aGroupSoarDoesNotKnowIsNotAskedForAgainWhenAnotherNodeJoinsWithIt() {
-    // Review (S17): the stream remembers SOAR's unknown groups, so a node that joins later with
+    // The stream remembers SOAR's unknown groups, so a node that joins later with
     // the same id (kept from an earlier start) does not bring the 404 back for everyone, gets
     // its other groups (it got nothing before the fix), and is told in its own alarm.
     TestHost<SoarGroupIn.Config> a = host(config(List.of("g-1", "g-9")));
@@ -431,7 +430,6 @@ class SoarGroupInTest {
 
   @Test
   void aPlaceSoarRefusesIsTheOnlyOneMovedOnTheOtherNodeKeepsItsPlace() {
-    // Review (S18).
     Running old = started(config(List.of()));
     stop(old);
     soar.post("g-1", "anna", "gone");
@@ -451,7 +449,7 @@ class SoarGroupInTest {
 
   @Test
   void aNodeWhoseQueueIsFullStepsOutAndCatchesUpWhileTheOtherGoesOn() throws Exception {
-    // Review (S19): a node that cannot take more pages steps out, so the shared poll goes on from
+    // A node that cannot take more pages steps out, so the shared poll goes on from
     // the others' place (a long-poll) instead of asking SOAR again and again from the full node's.
     Running slow = started(config(List.of()));
     Running fast = started(config(List.of()));
