@@ -1,0 +1,45 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/datatables",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "tables": [
+        {
+          "id": "orders",
+          "name": "Orders",
+          "description": "made-up orders",
+          "owner": null,
+          "rows": 0,
+          "views": [
+            {
+              "name": "All",
+              "type": "grid",
+              "description": "All records"
+            },
+            {
+              "name": "Open",
+              "type": "grid",
+              "description": ""
+            },
+            {
+              "name": "Done",
+              "type": "grid",
+              "description": ""
+            }
+          ],
+          "updatedAt": "2026-12-20T23:01:32.632Z"
+        }
+      ]
+    }
+  }
+}

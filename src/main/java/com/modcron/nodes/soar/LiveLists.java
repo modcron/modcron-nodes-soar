@@ -33,6 +33,11 @@ final class LiveLists {
 
   /** The groups by their stable id (SOAR 1.4.13 and later), shown by name. */
   static final String GROUP_IDS = "group-ids";
+
+  /** The datatables by id, shown by name; and the views of the chosen one. */
+  static final String TABLES = "tables";
+
+  static final String VIEWS = "views";
   static final String ACTIONS = "actions";
   static final String ACTION = "action";
 
@@ -168,6 +173,42 @@ final class LiveLists {
       String mode = g.path("mode").asString("");
       String about = (mode.isEmpty() ? "" : mode + " group, ") + members(g.path("members"));
       out.add(new Choice(id.isEmpty() ? name : id, name.isEmpty() ? id : name, about));
+    }
+    return out;
+  }
+
+  /** The datatables ({@code GET /datatables}): saved by id, shown by name, with their row count. */
+  static List<Choice> tables(FormView form, String service) throws NodeError {
+    List<Choice> out = new ArrayList<>();
+    for (JsonNode t : get(form, service, "/datatables").path("tables")) {
+      String id = t.path("id").asString("");
+      if (id.isEmpty()) {
+        continue;
+      }
+      String name = t.path("name").asString(id);
+      String about = t.path("description").asString("");
+      out.add(new Choice(id, name.equals(id) ? id : name + " (" + id + ")", about.isEmpty() ? null : about));
+    }
+    return out;
+  }
+
+  /** The views of one datatable, from {@code GET /datatables}; none when no table is chosen. */
+  static List<Choice> views(FormView form, String service, String table) throws NodeError {
+    List<Choice> out = new ArrayList<>();
+    if (Support.blank(table)) {
+      return out;
+    }
+    for (JsonNode t : get(form, service, "/datatables").path("tables")) {
+      if (!table.strip().equals(t.path("id").asString(""))) {
+        continue;
+      }
+      for (JsonNode v : t.path("views")) {
+        String name = v.path("name").asString("");
+        String about = v.path("description").asString("");
+        if (!name.isEmpty()) {
+          out.add(new Choice(name, name, about.isEmpty() ? null : about));
+        }
+      }
     }
     return out;
   }

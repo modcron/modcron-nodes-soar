@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "DELETE",
+    "path": "/api/integrations/v1/datatables/orders/records/2?sender=carla",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "record": 2,
+      "deleted": true,
+      "version": 2
+    }
+  }
+}

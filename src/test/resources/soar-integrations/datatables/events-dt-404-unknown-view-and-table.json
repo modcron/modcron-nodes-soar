@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=8&wait=0&tables=orders%3AClosed%2Cnope",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "no such tables or views: 'orders:Closed', 'nope'",
+      "unknown": [
+        "orders:Closed",
+        "nope"
+      ]
+    }
+  }
+}

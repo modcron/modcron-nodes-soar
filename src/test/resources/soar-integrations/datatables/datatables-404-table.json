@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/datatables/nope/records",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "no table 'nope'"
+    }
+  }
+}

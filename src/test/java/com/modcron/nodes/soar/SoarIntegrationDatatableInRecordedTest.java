@@ -1,0 +1,301 @@
+package com.modcron.nodes.soar;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Context;
+import com.modcron.node.Message;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * SOAR Datatable In (integration) against SOAR's recorded answers ({@code datatables/}): each
+ * test seeds the node's place where the recording's request starts and checks what the node does
+ * with SOAR's real answer.
+ */
+class SoarIntegrationDatatableInRecordedTest {
+  static final String D = "datatables/";
+  RecordedEvents soar;
+  final List<Running> running = new ArrayList<>();
+
+  record Running(Object node, TestHost<?> host, Runnable stop) {}
+
+  @BeforeEach
+  void up() throws Exception {
+    soar = new RecordedEvents();
+    soar.capabilities = D + "capabilities";
+    EventStream.waitSeconds = 1;
+    EventStream.testWait = Duration.ofMillis(50);
+    EventReader.testWait = Duration.ofMillis(50);
+    Integration.Shared.forget();
+  }
+
+  @AfterEach
+  void down() {
+    for (Running r : running) {
+      r.stop().run();
+    }
+    soar.close();
+    EventStream.waitSeconds = 30;
+    EventStream.testWait = null;
+    EventReader.testWait = null;
+    SoarGroupInTest.await(() -> EventStream.running() == 0, "every stream ended");
+    for (Running r : running) {
+      assertThat(String.join("\n", r.host().logLines)).doesNotContain(FakeEvents.KEY);
+    }
+  }
+
+  static SoarIntegrationDatatableIn.Config config(
+      String table, String view, List<String> changes, boolean integrationChanges) {
+    return new SoarIntegrationDatatableIn.Config("soar", table, view, changes, integrationChanges);
+  }
+
+  <C extends Record> TestHost<C> host(C c, long after) {
+    TestHost<C> h = new TestHost<>(c);
+    h.services.put("soar", soar.service());
+    if (after >= 0) {
+      h.context(Context.Level.NODE)
+          .set(
+              EventReader.PLACE_KEY,
+              Json.MAPPER.readTree(
+                  "{\"v\":1,\"soar\":\"" + soar.base() + FakeEvents.API + "\",\"after\":" + after
+                      + ",\"lastId\":" + after + "}"));
+    }
+    return h;
+  }
+
+  Running start(TestHost<SoarIntegrationDatatableIn.Config> h) {
+    var n = new SoarIntegrationDatatableIn();
+    n.start(h);
+    Running r = new Running(n, h, () -> n.stop(h));
+    running.add(r);
+    return r;
+  }
+
+  Running startGroupIn(TestHost<SoarGroupIn.Config> h) {
+    var n = new SoarGroupIn();
+    n.start(h);
+    Running r = new Running(n, h, () -> n.stop(h));
+    running.add(r);
+    return r;
+  }
+
+  void awaitScript() {
+    SoarGroupInTest.await(soar::scriptUsedUp, "every recorded answer asked for");
+    SoarGroupInTest.quiet();
+  }
+
+  static JsonNode payload(Running r, int i) {
+    return ((Message) r.host().emitted.get(i)[1]).payload();
+  }
+
+  static List<String> changes(Running r) {
+    List<String> out = new ArrayList<>();
+    for (Object[] e : r.host().emitted) {
+      JsonNode p = ((Message) e[1]).payload();
+      out.add(p.path("record").asLong() + ":" + p.path("change").asString());
+    }
+    return out;
+  }
+
+  static JsonNode place(Running r) {
+    return r.host().context(Context.Level.NODE).get(EventReader.PLACE_KEY);
+  }
+
+  @Test
+  void insertsByThisIntegrationAreLeftOutByDefaultAndThePlaceMovesPastThem() {
+    soar.then(D + "events-dt-inserted");
+    var r = start(host(config("orders", null, List.of(), false), 0));
+    awaitScript();
+    assertThat(soar.polls.getFirst()).containsEntry("types", "datatable.record").containsEntry("tables", "orders");
+    assertThat(r.host().emitted).isEmpty();
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(2);
+    assertThat(r.host().alarm).isNull();
+  }
+
+  @Test
+  void withTheIntegrationsChangesEachInsertIsOneMessageWithTheWholeRecord() {
+    soar.then(D + "events-dt-inserted");
+    var r = start(host(config("orders", null, List.of(), true), 0));
+    awaitScript();
+    assertThat(changes(r)).containsExactly("1:inserted", "2:inserted");
+    JsonNode p = payload(r, 0);
+    assertThat(p.properties().stream().map(java.util.Map.Entry::getKey).toList())
+        .containsExactly(
+            "table", "view", "change", "rawChange", "record", "version", "by", "after", "before",
+            "changedAt", "eventId", "viaIntegration");
+    assertThat(p.path("table").asString()).isEqualTo("orders");
+    assertThat(p.path("view").isNull()).isTrue();
+    assertThat(p.path("rawChange").asString()).isEqualTo("inserted");
+    assertThat(p.path("by").asString()).isEqualTo("anna");
+    assertThat(p.path("after").path("title").asString()).isEqualTo("Invoice 2026-118");
+    assertThat(p.path("after").path("pin").asString()).isEqualTo("••••••");
+    assertThat(p.path("before").isNull()).isTrue();
+    assertThat(p.path("eventId").asLong()).isEqualTo(1);
+    assertThat(((Message) r.host().emitted.getFirst()[1]).tags()).containsExactly("datatable");
+  }
+
+  @Test
+  void anUpdateCarriesTheRecordBeforeAndAfter() {
+    soar.then(D + "events-dt-updated");
+    var r = start(host(config("orders", null, List.of(), true), 2));
+    awaitScript();
+    JsonNode p = payload(r, 0);
+    assertThat(p.path("change").asString()).isEqualTo("updated");
+    assertThat(p.path("version").asLong()).isEqualTo(2);
+    assertThat(p.path("by").asString()).isEqualTo("helper-bot");
+    assertThat(p.path("before").path("amount").asLong()).isEqualTo(1240);
+    assertThat(p.path("after").path("amount").asLong()).isEqualTo(1300);
+  }
+
+  @Test
+  void aDeletionHasNoAfterAndTheLastStateBefore() {
+    soar.then(D + "events-dt-deleted");
+    var r = start(host(config("orders", null, List.of("deleted"), true), 3));
+    awaitScript();
+    JsonNode p = payload(r, 0);
+    assertThat(p.path("change").asString()).isEqualTo("deleted");
+    assertThat(p.path("after").isNull()).isTrue();
+    assertThat(p.path("before").path("title").asString()).isEqualTo("Invoice 2026-119");
+    assertThat(p.path("by").asString()).isEqualTo("carla");
+  }
+
+  @Test
+  void onlyTheChosenChangesAreSent() {
+    soar.then(D + "events-dt-restored");
+    var r = start(host(config("orders", null, List.of("inserted", "deleted"), true), 4));
+    awaitScript();
+    assertThat(r.host().emitted).isEmpty();
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(5);
+  }
+
+  @Test
+  void twoNodesOnTwoViewsShareOnePollAndEachGetsItsOwnMeaningOfTheSameChange() {
+    soar.then(D + "events-dt-two-views");
+    soar.when = q -> "orders:Done,orders:Open".equals(q.get("tables"));
+    var open = start(host(config("orders", "Open", List.of(), false), 5));
+    var done = start(host(config("orders", "Done", List.of(), false), 5));
+    awaitScript();
+    // the poll answered with the recording asked for both views (when, above)
+    assertThat(changes(open)).containsExactly("1:left", "3:entered");
+    assertThat(changes(done)).containsExactly("1:entered", "1:updated");
+    assertThat(payload(open, 0).path("rawChange").asString()).isEqualTo("updated");
+    assertThat(payload(open, 0).path("view").asString()).isEqualTo("Open");
+    assertThat(place(open).path("lastId").asLong()).isEqualTo(8);
+    assertThat(place(done).path("lastId").asLong()).isEqualTo(8);
+  }
+
+  @Test
+  void aNodeOnTheTableBesideANodeOnAViewGetsTheChangesThemselves() {
+    soar.then(D + "events-dt-view-and-table");
+    soar.when = q -> "orders,orders:Open".equals(q.get("tables"));
+    var view = start(host(config("orders", "Open", List.of(), false), 5));
+    var table = start(host(config("orders", null, List.of(), false), 5));
+    awaitScript();
+    // the poll answered with the recording asked for the view and the table (when, above)
+    assertThat(changes(table)).containsExactly("1:updated", "1:updated", "3:inserted");
+    assertThat(changes(view)).containsExactly("1:left", "3:entered");
+  }
+
+  @Test
+  void aViewOrTableSoarDoesNotKnowIsNamedAndOnlyThatNodeStops() {
+    soar.then(D + "events-dt-404-unknown-view-and-table");
+    soar.when = q -> "nope,orders:Closed,orders:Open".equals(q.get("tables"));
+    var closed = start(host(config("orders", "Closed", List.of(), false), 8));
+    var nope = start(host(config("nope", null, List.of(), false), 8));
+    var fine = start(host(config("orders", "Open", List.of(), false), 8));
+    awaitScript();
+    SoarGroupInTest.await(
+        () -> soar.polls.getLast().getOrDefault("tables", "").equals("orders:Open"), "the next poll");
+    assertThat(closed.host().alarm).startsWith("SOAR has no view 'Closed' of table 'orders'");
+    assertThat(nope.host().alarm).startsWith("SOAR has no table 'nope'");
+    assertThat(fine.host().alarm).isNull();
+  }
+
+  @Test
+  void aNodeJoiningLaterWithAViewSoarDoesNotKnowIsToldAtOnceAndNotAskedFor() {
+    soar.then(D + "events-dt-404-unknown-view-and-table");
+    soar.when = q -> "nope,orders:Closed,orders:Open".equals(q.get("tables"));
+    start(host(config("orders", "Closed", List.of(), false), 8));
+    start(host(config("nope", null, List.of(), false), 8));
+    var fine = start(host(config("orders", "Open", List.of(), false), 8));
+    awaitScript();
+    soar.when = null;
+    var late = start(host(config("orders", "Closed", List.of(), false), 8));
+    SoarGroupInTest.await(() -> late.host().alarm != null, "its alarm at once");
+    assertThat(late.host().alarm).startsWith("SOAR has no view 'Closed' of table 'orders'");
+    int from = soar.polls.size();
+    SoarGroupInTest.quiet();
+    for (var q : soar.polls.subList(from, soar.polls.size())) {
+      assertThat(q.getOrDefault("tables", "")).isEqualTo("orders:Open");
+    }
+    assertThat(fine.host().alarm).isNull();
+  }
+
+  @Test
+  void aPlaceTooOldGoesOnFromNowWithAnAlarmThatSaysChangesWereMissed() {
+    soar.then(D + "events-dt-409-cursor-too-old");
+    var r = start(host(config("orders", null, List.of(), false), 11));
+    awaitScript();
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm).startsWith("Changes were missed");
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(13);
+  }
+
+  @Test
+  void theCapabilitySwitchedOffIsNamedBySoarsTitle() {
+    soar.then(D + "events-dt-403-capability-off");
+    var r = start(host(config("orders", null, List.of(), false), 0));
+    awaitScript();
+    assertThat(r.host().alarms)
+        .contains(
+            "SOAR has switched off 'Datatable changes (events)' for this integration: turn it on"
+                + " in SOAR → Settings → Modcron");
+  }
+
+  @Test
+  void groupMessagesAndRecordsComeInOneOrderToTheirOwnNodes() {
+    soar.then(D + "events-mixed-messages-and-records");
+    soar.when = q -> "datatable.record,group.message".equals(q.get("types"));
+    var table = start(host(config("orders", null, List.of(), true), 8));
+    var group =
+        startGroupIn(host(new SoarGroupIn.Config("soar", List.of(), false, false), 8));
+    awaitScript();
+    assertThat(soar.polls)
+        .anyMatch(
+            q -> "datatable.record,group.message".equals(q.get("types"))
+                && "orders".equals(q.get("tables"))
+                && !q.containsKey("groups"));
+    assertThat(changes(table)).containsExactly("4:inserted");
+    assertThat(group.host().emitted).hasSize(2);
+    assertThat(place(table).path("lastId").asLong()).isEqualTo(11);
+    assertThat(place(group).path("lastId").asLong()).isEqualTo(11);
+  }
+
+  @Test
+  void aNodeOnEveryTablePollsOnItsOwnBesideTheOthers() {
+    var every = start(host(config(null, null, List.of(), false), -1));
+    var group = startGroupIn(host(new SoarGroupIn.Config("soar", List.of(), false, false), -1));
+    SoarGroupInTest.await(() -> place(every) != null && place(group) != null, "both from now");
+    assertThat(EventStream.running()).isEqualTo(2);
+    assertThat(every.host().logLines).contains("info: Listening to every table from now");
+  }
+
+  @Test
+  void theDraftCheckRefusesAChangeThatDoesNotHappenThere() {
+    var n = new SoarIntegrationDatatableIn();
+    var d = TestHost.draft(true, true, java.util.Set.of());
+    assertThat(n.validate(config("orders", "Open", List.of("inserted"), false), d))
+        .anyMatch(p -> p.field().equals("changes") && p.message().contains("entered, left, updated"));
+    assertThat(n.validate(config("orders", null, List.of("left"), false), d))
+        .anyMatch(p -> p.field().equals("changes"));
+    assertThat(n.validate(config(null, "Open", List.of(), false), d))
+        .anyMatch(p -> p.field().equals("view"));
+    assertThat(n.validate(config("orders", "Open", List.of("entered", "updated"), false), d))
+        .noneMatch(p -> p.field().equals("changes") || p.field().equals("view"));
+  }
+}

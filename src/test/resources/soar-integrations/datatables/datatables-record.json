@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/datatables/orders/records/1",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "record": {
+        "title": "Invoice 2026-118",
+        "status": "open",
+        "amount": 1240,
+        "pin": "••••••",
+        "#": 1,
+        "createdAt": "2026-12-20T23:01:53.802Z",
+        "createdBy": "anna",
+        "_version": 1
+      },
+      "version": 1,
+      "deleted": false
+    }
+  }
+}

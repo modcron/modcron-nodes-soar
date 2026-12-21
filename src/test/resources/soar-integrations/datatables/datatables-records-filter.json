@@ -1,0 +1,35 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/datatables/orders/records?filter=%7B%22amount%22%3A%20%7B%22%24gt%22%3A%201000%7D%7D&sort=-amount",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "table": "orders",
+      "view": null,
+      "total": 1,
+      "offset": 0,
+      "limit": 20,
+      "rows": [
+        {
+          "#": 1,
+          "title": "Invoice 2026-118",
+          "status": "open",
+          "amount": 1240,
+          "pin": "••••••",
+          "createdAt": "2026-12-20T23:01:53.802Z",
+          "createdBy": "anna",
+          "_version": 1
+        }
+      ]
+    }
+  }
+}

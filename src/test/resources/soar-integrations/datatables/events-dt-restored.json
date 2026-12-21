@@ -1,0 +1,50 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=4&wait=30&types=datatable.record",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 5,
+      "events": [
+        {
+          "id": 5,
+          "type": "datatable.record",
+          "at": "2026-12-20T23:01:53.868Z",
+          "table": "orders",
+          "change": "restored",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "restored"
+            }
+          ],
+          "record": 2,
+          "version": 3,
+          "by": "integration:modcron",
+          "after": {
+            "title": "Invoice 2026-119",
+            "status": "done",
+            "amount": 310,
+            "#": 2,
+            "createdAt": "2026-12-20T23:01:53.802Z",
+            "createdBy": "anna",
+            "updatedAt": "2026-12-20T23:01:53.868Z",
+            "updatedBy": "integration:modcron"
+          },
+          "before": null,
+          "viaIntegration": true
+        }
+      ]
+    }
+  }
+}

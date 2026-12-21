@@ -1,0 +1,58 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/datatables/orders/records",
+    "headers": {
+      "Authorization": "Bearer mck_…",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "sender": "anna",
+      "records": [
+        {
+          "title": "Invoice 2026-118",
+          "status": "open",
+          "amount": 1240,
+          "pin": "4711"
+        },
+        {
+          "title": "Invoice 2026-119",
+          "status": "done",
+          "amount": 310
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "numbers": [
+        1,
+        2
+      ],
+      "rows": [
+        {
+          "title": "Invoice 2026-118",
+          "status": "open",
+          "amount": 1240,
+          "pin": "••••••",
+          "#": 1,
+          "createdAt": "2026-12-20T23:01:53.802Z",
+          "createdBy": "anna"
+        },
+        {
+          "title": "Invoice 2026-119",
+          "status": "done",
+          "amount": 310,
+          "#": 2,
+          "createdAt": "2026-12-20T23:01:53.802Z",
+          "createdBy": "anna"
+        }
+      ]
+    }
+  }
+}

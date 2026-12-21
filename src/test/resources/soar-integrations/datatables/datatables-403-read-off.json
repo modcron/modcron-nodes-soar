@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/datatables/orders/records",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "the capability 'datatable.read' is disabled for this integration (an admin can enable it in Settings → Modcron)",
+      "capability": "datatable.read"
+    }
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/datatables/orders",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "table": {
+        "id": "orders",
+        "name": "Orders",
+        "description": "made-up orders",
+        "owner": null,
+        "strict": false,
+        "rows": 0,
+        "fields": [
+          {
+            "name": "title",
+            "type": "text",
+            "description": null,
+            "options": [],
+            "precision": null,
+            "min": null,
+            "max": null,
+            "currency": null,
+            "multiple": false,
+            "refTable": null,
+            "format": null
+          },
+          {
+            "name": "status",
+            "type": "select",
+            "description": null,
+            "options": [
+              {
+                "value": "open",
+                "color": null
+              },
+              {
+                "value": "done",
+                "color": null
+              }
+            ],
+            "precision": null,
+            "min": null,
+            "max": null,
+            "currency": null,
+            "multiple": false,
+            "refTable": null,
+            "format": null
+          },
+          {
+            "name": "amount",
+            "type": "number",
+            "description": null,
+            "options": [],
+            "precision": null,
+            "min": null,
+            "max": null,
+            "currency": null,
+            "multiple": false,
+            "refTable": null,
+            "format": null
+          },
+          {
+            "name": "pin",
+            "type": "password",
+            "description": null,
+            "options": [],
+            "precision": null,
+            "min": null,
+            "max": null,
+            "currency": null,
+            "multiple": false,
+            "refTable": null,
+            "format": null
+          }
+        ],
+        "views": [
+          {
+            "name": "All",
+            "description": "All records",
+            "type": "grid",
+            "filter": null,
+            "sort": [
+              "#"
+            ],
+            "columns": [],
+            "groupBy": null,
+            "limit": null
+          },
+          {
+            "name": "Open",
+            "description": "",
+            "type": "grid",
+            "filter": {
+              "status": {
+                "$ne": "done"
+              }
+            },
+            "sort": [],
+            "columns": [],
+            "groupBy": null,
+            "limit": null
+          },
+          {
+            "name": "Done",
+            "description": "",
+            "type": "grid",
+            "filter": {
+              "status": "done"
+            },
+            "sort": [],
+            "columns": [],
+            "groupBy": null,
+            "limit": null
+          }
+        ]
+      }
+    }
+  }
+}

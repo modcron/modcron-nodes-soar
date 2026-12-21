@@ -1,0 +1,76 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=0&wait=30&types=datatable.record",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 2,
+      "events": [
+        {
+          "id": 1,
+          "type": "datatable.record",
+          "at": "2026-12-20T23:01:53.802Z",
+          "table": "orders",
+          "change": "inserted",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "inserted"
+            }
+          ],
+          "record": 1,
+          "version": 1,
+          "by": "anna",
+          "after": {
+            "title": "Invoice 2026-118",
+            "status": "open",
+            "amount": 1240,
+            "pin": "••••••",
+            "#": 1,
+            "createdAt": "2026-12-20T23:01:53.802Z",
+            "createdBy": "anna"
+          },
+          "before": null,
+          "viaIntegration": true
+        },
+        {
+          "id": 2,
+          "type": "datatable.record",
+          "at": "2026-12-20T23:01:53.802Z",
+          "table": "orders",
+          "change": "inserted",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "inserted"
+            }
+          ],
+          "record": 2,
+          "version": 1,
+          "by": "anna",
+          "after": {
+            "title": "Invoice 2026-119",
+            "status": "done",
+            "amount": 310,
+            "#": 2,
+            "createdAt": "2026-12-20T23:01:53.802Z",
+            "createdBy": "anna"
+          },
+          "before": null,
+          "viaIntegration": true
+        }
+      ]
+    }
+  }
+}

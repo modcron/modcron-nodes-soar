@@ -1,0 +1,142 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=5&wait=30&tables=orders%3AOpen%2Corders",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 8,
+      "events": [
+        {
+          "id": 6,
+          "type": "datatable.record",
+          "at": "2026-12-20T23:01:53.877Z",
+          "table": "orders",
+          "change": "updated",
+          "matched": [
+            {
+              "table": "orders",
+              "view": "Open",
+              "change": "left"
+            },
+            {
+              "table": "orders",
+              "view": null,
+              "change": "updated"
+            }
+          ],
+          "record": 1,
+          "version": 3,
+          "by": "anna",
+          "after": {
+            "title": "Invoice 2026-118",
+            "status": "done",
+            "amount": 1300,
+            "pin": "••••••",
+            "note": "late fee",
+            "#": 1,
+            "createdAt": "2026-12-20T23:01:53.802Z",
+            "createdBy": "anna",
+            "updatedAt": "2026-12-20T23:01:53.877Z",
+            "updatedBy": "anna"
+          },
+          "before": {
+            "title": "Invoice 2026-118",
+            "status": "open",
+            "amount": 1300,
+            "pin": "••••••",
+            "note": "late fee",
+            "#": 1,
+            "createdAt": "2026-12-20T23:01:53.802Z",
+            "createdBy": "anna",
+            "updatedAt": "2026-12-20T23:01:53.839Z",
+            "updatedBy": "helper-bot"
+          },
+          "viaIntegration": false
+        },
+        {
+          "id": 7,
+          "type": "datatable.record",
+          "at": "2026-12-20T23:01:53.883Z",
+          "table": "orders",
+          "change": "updated",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "updated"
+            }
+          ],
+          "record": 1,
+          "version": 4,
+          "by": "anna",
+          "after": {
+            "title": "Invoice 2026-118 (paid)",
+            "status": "done",
+            "amount": 1300,
+            "pin": "••••••",
+            "note": "late fee",
+            "#": 1,
+            "createdAt": "2026-12-20T23:01:53.802Z",
+            "createdBy": "anna",
+            "updatedAt": "2026-12-20T23:01:53.883Z",
+            "updatedBy": "anna"
+          },
+          "before": {
+            "title": "Invoice 2026-118",
+            "status": "done",
+            "amount": 1300,
+            "pin": "••••••",
+            "note": "late fee",
+            "#": 1,
+            "createdAt": "2026-12-20T23:01:53.802Z",
+            "createdBy": "anna",
+            "updatedAt": "2026-12-20T23:01:53.877Z",
+            "updatedBy": "anna"
+          },
+          "viaIntegration": false
+        },
+        {
+          "id": 8,
+          "type": "datatable.record",
+          "at": "2026-12-20T23:01:53.887Z",
+          "table": "orders",
+          "change": "inserted",
+          "matched": [
+            {
+              "table": "orders",
+              "view": "Open",
+              "change": "entered"
+            },
+            {
+              "table": "orders",
+              "view": null,
+              "change": "inserted"
+            }
+          ],
+          "record": 3,
+          "version": 1,
+          "by": "anna",
+          "after": {
+            "title": "Invoice 2026-120",
+            "status": "open",
+            "amount": 75,
+            "#": 3,
+            "createdAt": "2026-12-20T23:01:53.887Z",
+            "createdBy": "anna"
+          },
+          "before": null,
+          "viaIntegration": false
+        }
+      ]
+    }
+  }
+}

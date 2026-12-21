@@ -136,7 +136,12 @@ final class Capabilities {
    * {@link #KNOWN}, which is SOAR 1.1.0's list.
    */
   static final java.util.Map<String, String> LATER_TITLES =
-      java.util.Map.of("events.group-messages", "Group messages (events)");
+      java.util.Map.of(
+          "events.group-messages", "Group messages (events)",
+          "events.datatables", "Datatable changes (events)",
+          "datatable.read", "Read datatables",
+          "datatable.write", "Write datatable records",
+          "datatable.delete", "Delete datatable records");
 
   /** The title of a capability, or its id when it is not one known here. */
   static String title(String id) {

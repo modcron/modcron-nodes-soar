@@ -1,0 +1,31 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/datatables/orders/records?fields=title,pin&limit=1",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "table": "orders",
+      "view": null,
+      "total": 2,
+      "offset": 0,
+      "limit": 1,
+      "rows": [
+        {
+          "#": 1,
+          "title": "Invoice 2026-118",
+          "pin": "4711",
+          "_version": 1
+        }
+      ]
+    }
+  }
+}

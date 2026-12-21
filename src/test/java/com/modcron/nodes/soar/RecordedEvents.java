@@ -35,6 +35,12 @@ final class RecordedEvents implements AutoCloseable {
   /** Every /events request's query, decoded, in order. */
   final List<Map<String, String>> polls = new CopyOnWriteArrayList<>();
 
+  /**
+   * When set, a recording is answered only to a poll whose query passes: one asked before every
+   * node of the test has joined gets the made-up empty answer instead, and the script waits.
+   */
+  volatile java.util.function.Predicate<Map<String, String>> when;
+
   /** The recordings answered, in order. */
   final List<String> answered = new CopyOnWriteArrayList<>();
 
@@ -67,8 +73,9 @@ final class RecordedEvents implements AutoCloseable {
     }
   }
 
+  /** A recording: in {@code events/} by its name, or by its folder and name ("datatables/x"). */
   static JsonNode recording(String name) {
-    return Recorded.json(DIR + name + ".json");
+    return Recorded.json((name.contains("/") ? "" : DIR) + name + ".json");
   }
 
   /** The recorded request's query, decoded. */
@@ -99,9 +106,12 @@ final class RecordedEvents implements AutoCloseable {
         case FakeEvents.API + "/events" -> {
           Map<String, String> q = FakeEvents.query(ex.getRequestURI().getRawQuery());
           polls.add(q);
-          String next;
-          synchronized (script) {
-            next = script.pollFirst();
+          String next = null;
+          var w = when;
+          if (w == null || w.test(q)) {
+            synchronized (script) {
+              next = script.pollFirst();
+            }
           }
           if (next != null) {
             answered.add(next);

@@ -1,0 +1,46 @@
+{
+  "request": {
+    "method": "PATCH",
+    "path": "/api/integrations/v1/datatables/orders/records/1",
+    "headers": {
+      "Authorization": "Bearer mck_…",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "update": {
+        "$inc": {
+          "amount": 60
+        },
+        "$set": {
+          "note": "late fee"
+        }
+      },
+      "expectedVersion": 1,
+      "sender": "helper-bot"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "record": {
+        "title": "Invoice 2026-118",
+        "status": "open",
+        "amount": 1300,
+        "pin": "••••••",
+        "note": "late fee",
+        "#": 1,
+        "createdAt": "2026-12-20T23:01:53.802Z",
+        "createdBy": "anna",
+        "updatedAt": "2026-12-20T23:01:53.839Z",
+        "updatedBy": "helper-bot",
+        "_version": 2
+      },
+      "version": 2,
+      "deleted": false
+    }
+  }
+}
