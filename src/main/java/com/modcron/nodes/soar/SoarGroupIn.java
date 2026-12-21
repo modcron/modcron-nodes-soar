@@ -13,7 +13,6 @@ import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
 import com.modcron.node.Overloaded;
 import com.modcron.node.Problem;
-import com.modcron.node.TriggerDisabled;
 import com.modcron.node.TriggerHost;
 import com.modcron.node.TriggerNode;
 import java.time.Duration;
@@ -23,11 +22,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -81,37 +75,11 @@ import tools.jackson.databind.node.ObjectNode;
             + " The key never appears in a message, an error or the log.")
 public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
 
-  /** The first SOAR with the event stream. */
-  static final String FIRST_VERSION = "1.4.13";
-
   /** The node context keys: the place in SOAR's stream, and the groups' ids resolved at start. */
-  static final String PLACE_KEY = "streamPosition";
+  static final String PLACE_KEY = EventReader.PLACE_KEY;
 
   static final String GROUPS_KEY = "groupIds";
   static final String NAMES_KEY = "groupNames";
-
-  /** The version of the saved place's shape. */
-  static final int PLACE_VERSION = 1;
-
-  /** Pages a node holds that it has not handed over yet; when full it steps out. */
-  static final int QUEUE = 4;
-
-  /** How long a node waits after the flow refused a message: from 5 s, doubling, at most 60 s. */
-  static final Duration BUSY_FIRST = Duration.ofSeconds(5);
-
-  static final Duration BUSY_MAX = Duration.ofSeconds(60);
-
-  /** How long a stop waits for a message handed over to be saved, then for the node's thread. */
-  static final Duration STOP_WAIT = Duration.ofSeconds(5);
-
-  /** Tests only: when set, every wait of this node type is this long instead. */
-  static volatile Duration testWait;
-
-  static final String NEWER =
-      "This flow was last run by a newer SOAR plugin: update the plugin, or reset the node to"
-          + " start from now.";
-
-  static final String HOW_TO_CLEAR = " Reset the node or deploy its flow to clear this alarm.";
 
   public record Config(
       @Field(
@@ -183,89 +151,6 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     return problems;
   }
 
-  // ---- the saved place ----
-
-  /** What a saved place says when it is read at start. */
-  enum Saved {
-    /** No place yet: start from now. */
-    NONE,
-    /** A place on this SOAR. */
-    HERE,
-    /** A place on another SOAR address: it means nothing here, start from now. */
-    OTHER_SOAR,
-    /** Written by a newer plugin: refuse to guess. */
-    NEWER
-  }
-
-  /** A saved place read: what it is, and the position when it is {@link Saved#HERE}. */
-  record Read(Saved what, EventStream.Position position) {}
-
-  /** Reads the saved place for the SOAR at {@code soar} (the integration API's base address). */
-  static Read read(JsonNode saved, String soar) {
-    if (saved == null || !saved.isObject()) {
-      return new Read(Saved.NONE, EventStream.Position.FRESH);
-    }
-    int v = saved.path("v").asInt(0);
-    if (v > PLACE_VERSION) {
-      return new Read(Saved.NEWER, EventStream.Position.FRESH);
-    }
-    if (!soar.equals(saved.path("soar").asString(""))) {
-      return new Read(Saved.OTHER_SOAR, EventStream.Position.FRESH);
-    }
-    JsonNode after = saved.get("after");
-    if (after == null || after.isNull()) {
-      return new Read(Saved.NONE, EventStream.Position.FRESH);
-    }
-    JsonNode last = saved.get("lastId");
-    Long lastId = last != null && last.canConvertToLong() ? last.asLong() : null;
-    return new Read(Saved.HERE, new EventStream.Position(after.deepCopy(), lastId));
-  }
-
-  /** The saved place's shape, version {@value #PLACE_VERSION}. */
-  static ObjectNode place(String soar, EventStream.Position p) {
-    ObjectNode o = Json.MAPPER.createObjectNode();
-    o.put("v", PLACE_VERSION);
-    o.put("soar", soar);
-    o.set("after", p.after());
-    if (p.lastId() == null) {
-      o.putNull("lastId");
-    } else {
-      o.put("lastId", p.lastId());
-    }
-    return o;
-  }
-
-  /** Whether SOAR's version is older than the first with events; false when it cannot be read. */
-  static boolean older(String version, String than) {
-    int[] a = parts(version);
-    int[] b = parts(than);
-    if (a == null || b == null) {
-      return false;
-    }
-    for (int i = 0; i < 3; i++) {
-      if (a[i] != b[i]) {
-        return a[i] < b[i];
-      }
-    }
-    return false;
-  }
-
-  private static int[] parts(String v) {
-    if (v == null) {
-      return null;
-    }
-    java.util.regex.Matcher m =
-        java.util.regex.Pattern.compile("^v?(\\d+)\\.(\\d+)(?:\\.(\\d+))?").matcher(v.strip());
-    if (!m.find()) {
-      return null;
-    }
-    return new int[] {
-      Integer.parseInt(m.group(1)),
-      Integer.parseInt(m.group(2)),
-      m.group(3) == null ? 0 : Integer.parseInt(m.group(3))
-    };
-  }
-
   /**
    * An attachment as the payload lists it: by reference, with the file's id. Its address must be on
    * the service's SOAR, under its files ({@link SoarClient#checkAddress(String, String)}): else it
@@ -321,206 +206,55 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
 
   // ---- one running node ----
 
-  /** One running node: its place, its queue of pages and the thread that hands them over. */
-  final class Reader implements EventStream.Member {
-    private final TriggerHost<Config> host;
+  /** One running node: the groups it follows and what goes into the flow. */
+  final class Reader extends EventReader {
     private final Config config;
-    private final CountDownLatch stopping = new CountDownLatch(1);
-    private final BlockingQueue<EventStream.Page> queue = new ArrayBlockingQueue<>(QUEUE);
-    private volatile boolean stopped;
-    private Thread worker;
-    private SoarIntegrationService service;
-    private String soar;
-    private EventStream stream;
-
-    // Under `this`: the place saved (or in memory, when the context refused it), the place once
-    // what is queued is handed over, whether it takes pages, and its groups.
-    private EventStream.Position saved;
-    private EventStream.Position planned;
-    private boolean ready;
-    private Set<String> groups;
-    private final Set<String> unknown = new TreeSet<>();
-
-    // The alarm: one that stays until a reset or deploy (missed events, unknown groups, a full
-    // context), and the trouble of the last poll.
-    private String gapWords;
-    private boolean hasUnknown;
-    private int epoch;
-    private String troubleWords;
-    private String contextWords;
-    private boolean outage;
-    private Duration busyWait = BUSY_FIRST;
 
     /** Group ids to their names, as last seen (for the log and the payload of a rename). */
     private final Map<String, String> names = new LinkedHashMap<>();
 
     Reader(TriggerHost<Config> host) {
-      this.host = host;
+      super(host);
       this.config = host.config();
     }
 
-    void start() {
-      try {
-        service = Integration.service(host, config.service());
-      } catch (NodeError e) {
-        host.log().warn(Why.of(e));
-        host.alarm(e.getMessage());
-        return;
-      }
-      soar = Integration.base(service.url());
-      Context ctx = host.context(Context.Level.NODE);
-      Read r = read(ctx.get(PLACE_KEY), soar);
-      switch (r.what()) {
-        case NEWER -> {
-          host.log().warn(NEWER);
-          host.alarm(NEWER);
-          return;
-        }
-        case OTHER_SOAR ->
-            host.log()
-                .info(
-                    "Where this node stopped reading is on another SOAR address: it starts from now on "
-                        + Integration.base(service.url()).replace(Integration.API, ""));
-        default -> {}
-      }
-      synchronized (this) {
-        saved = r.position();
-        planned = saved;
-      }
+    @Override
+    protected String serviceName() {
+      return config.service();
+    }
+
+    @Override
+    protected String capability() {
+      return EventStream.CAPABILITY;
+    }
+
+    @Override
+    public String type() {
+      return EventStream.TYPE;
+    }
+
+    @Override
+    protected Set<String> tags() {
+      return Set.of("group");
+    }
+
+    @Override
+    protected String what() {
+      return "Messages";
+    }
+
+    @Override
+    protected void started(Context ctx) {
       JsonNode n = ctx.get(NAMES_KEY);
       if (n != null) {
         n.properties().forEach(e -> names.put(e.getKey(), e.getValue().asString("")));
       }
-      worker = Thread.ofVirtual().name("soar-group-in").start(this::run);
     }
 
-    void stop() {
-      stopped = true;
-      stopping.countDown();
-      EventStream s = stream;
-      if (s != null) {
-        s.leave(this);
-      }
-      Thread t = worker;
-      if (t != null && t != Thread.currentThread()) {
-        // A message handed over is saved before the node stops (what stop saves still counts),
-        // so a restart does not send it again; a hand-over that waits for room is ended.
-        try {
-          if (handing) {
-            t.join(STOP_WAIT.toMillis());
-          }
-          t.interrupt();
-          t.join(STOP_WAIT.toMillis());
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-      }
-      // The place again, from stop itself: the engine may refuse a change from the node's own
-      // thread once the node is being replaced, but what stop saves counts.
-      EventStream.Position last;
-      synchronized (this) {
-        last = saved;
-      }
-      if (soar != null && last != null && !last.fresh()) {
-        try {
-          host.context(Context.Level.NODE).set(PLACE_KEY, place(soar, last));
-        } catch (ContextFull | TriggerDisabled e) {
-          // kept as it was: at least once across this stop
-        }
-      }
-    }
-
-    /** True from just before an emit until its place is saved. */
-    private volatile boolean handing;
-
-    private void run() {
-      try {
-        if (!check()) {
-          return;
-        }
-        while (!stopped && !resolve()) {
-          pause(Duration.ofSeconds(30));
-        }
-        synchronized (this) {
-          ready = groups == null || !groups.isEmpty();
-        }
-        if (stopped) {
-          return;
-        }
-        stream = EventStream.join(service, this);
-        if (stopped) {
-          stream.leave(this);
-          return;
-        }
-        while (!stopped) {
-          EventStream.Page p = queue.poll(1, TimeUnit.SECONDS);
-          if (p != null) {
-            hand(p);
-          } else {
-            stepBackIn();
-          }
-        }
-      } catch (InterruptedException | Stopped e) {
-        // stopping
-      } catch (TriggerDisabled e) {
-        // a replaced instance: the new one goes on from the saved place
-      }
-    }
-
-    /** After the queue overflowed: once it is empty, it steps back in from where it is. */
-    private void stepBackIn() {
-      boolean nudge = false;
-      synchronized (this) {
-        if (!ready && queue.isEmpty() && (groups == null || !groups.isEmpty()) && !holding) {
-          planned = saved;
-          ready = true;
-          nudge = true;
-        }
-      }
-      if (nudge && stream != null) {
-        stream.nudge(this);
-      }
-    }
-
-    private boolean holding;
-
-    /** The start check: SOAR's version and capabilities. False when the node cannot run. */
-    private boolean check() {
-      // SOAR's age first (from the answer every node of the service shares), so a SOAR from
-      // before events is never told it has switched the capability off.
-      JsonNode caps;
-      try {
-        caps = Integration.Shared.capabilities(host, service);
-      } catch (NodeError | Overloaded e) {
-        caps = null;
-      }
-      if (caps != null) {
-        String version = caps.path("serverVersion").asString("");
-        boolean listed = false;
-        for (JsonNode cap : caps.path("capabilities")) {
-          listed |= EventStream.CAPABILITY.equals(cap.path("id").asString(""));
-        }
-        // A SOAR that lists the capability has events, whatever its version says (a build before
-        // the release). One that says which capabilities are switched off (`disabled`) and names
-        // it in neither list is too old; without that list, one older than the first with events.
-        boolean switchedOff = false;
-        for (JsonNode d : caps.path("disabled")) {
-          switchedOff |= EventStream.CAPABILITY.equals(d.asString(""));
-        }
-        boolean tooOld =
-            caps.path("disabled").isArray()
-                ? !listed && !switchedOff
-                : !listed && older(version, FIRST_VERSION);
-        if (tooOld) {
-          String words =
-              "This SOAR (" + version + ") has no events: it needs " + FIRST_VERSION + " or later";
-          host.log().warn(words);
-          host.alarm(words);
-          return false;
-        }
-      }
-      Integration.check(host, config.service(), Set.of(EventStream.CAPABILITY));
-      return true; // anything else wrong, the poll says
+    @Override
+    protected String shown(String id) {
+      String n = names.get(id);
+      return n == null || n.isEmpty() ? id : n + " (" + id + ")";
     }
 
     /**
@@ -529,7 +263,8 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
      * the node context, so the config is never rewritten. True when every value has an id or is
      * unknown to SOAR (then left out, with the alarm); false when SOAR could not be asked.
      */
-    private boolean resolve() throws InterruptedException {
+    @Override
+      protected boolean resolve() throws InterruptedException {
       List<String> chosen = new ArrayList<>();
       for (String g : config.groups() == null ? List.<String>of() : config.groups()) {
         if (g != null && !g.isBlank()) {
@@ -538,9 +273,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         }
       }
       if (chosen.isEmpty()) {
-        synchronized (this) {
-          groups = null;
-        }
+        entries(null);
         return true;
       }
       Context ctx = host.context(Context.Level.NODE);
@@ -601,17 +334,8 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           // looked up again at the next start
         }
       }
-      synchronized (this) {
-        groups = new LinkedHashSet<>(ids.values());
-      }
-      if (!missing.isEmpty()) {
-        synchronized (this) {
-          unknown.addAll(missing);
-          hasUnknown = true;
-        }
-        host.log().warn(unknownWords());
-        showAlarm();
-      }
+      entries(new LinkedHashSet<>(ids.values()));
+      missing(missing);
       return true;
     }
 
@@ -659,91 +383,17 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
       return null;
     }
 
-    private String unknownWords() {
+    @Override
+    protected String unknownWords(String unknown) {
       return "SOAR has no group "
-          + String.join(", ", unknown)
+          + unknown
           + " (deleted?): this node leaves it out and follows the others. Choose the groups"
           + " again and deploy the flow.";
     }
 
-    /** Waits; a stop ends it at once. */
-    private void pause(Duration d) throws InterruptedException {
-      Duration w = testWait != null ? testWait : d;
-      if (stopped || stopping.await(w.toMillis(), TimeUnit.MILLISECONDS)) {
-        throw new InterruptedException("The node is stopping");
-      }
-    }
-
-    /** Thrown when the node stops part-way through a page. */
-    private static final class Stopped extends RuntimeException {
-      private static final long serialVersionUID = 1L;
-
-      Stopped() {
-        super(null, null, false, false);
-      }
-    }
-
-    // ---- handing a page over ----
-
-    private void hand(EventStream.Page page) throws InterruptedException {
-      EventStream.Position start;
-      int mine;
-      synchronized (this) {
-        start = saved;
-        mine = epoch;
-      }
-      EventStream.Position at = start;
-      for (JsonNode e : page.events()) {
-        if (stopped) {
-          throw new Stopped();
-        }
-        if (!at.takes(e)) {
-          continue;
-        }
-        long id = EventStream.idOf(e);
-        if (at.lastId() == null && page.from().equals(at.after())) {
-          // Polled from its own cursor: everything before this event is behind it. Its place now
-          // has an id, so the shared poll can order it against the others.
-          at = new EventStream.Position(at.after(), id - 1);
-        }
-        synchronized (this) {
-          if (epoch != mine) {
-            return; // SOAR refused the place meanwhile (409): this page is from before
-          }
-        }
-        if (wanted(e)) {
-          handing = true;
-          try {
-            host.emit("out", host.newMessage(payload(e)).withTags(Set.of("group")));
-          } catch (Overloaded busy) {
-            handing = false;
-            if (start.lastId() == null && at.lastId() != null) {
-              save(mine, at);
-            }
-            busy(busy);
-            return;
-          }
-          at = new EventStream.Position(at.after(), id);
-          try {
-            if (!save(mine, at)) {
-              return; // SOAR refused the place meanwhile (409): its new place stays
-            }
-          } finally {
-            handing = false;
-          }
-        } else {
-          at = new EventStream.Position(at.after(), id);
-        }
-      }
-      if (save(mine, start.after(page))) {
-        synchronized (this) {
-          busyWait = BUSY_FIRST;
-        }
-      }
-    }
-
     /** Whether an event goes into the flow; a rename note refreshes the group's name either way. */
-    private boolean wanted(JsonNode e) {
+    @Override
+    protected boolean wanted(JsonNode e) {
       if (!EventStream.TYPE.equals(e.path("type").asString(EventStream.TYPE))) {
         return false;
       }
@@ -760,10 +410,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           // kept in memory; the next one tries again
         }
       }
-      Set<String> mine;
-      synchronized (this) {
-        mine = groups;
-      }
+      Set<String> mine = wantedEntries();
       if (mine != null && !mine.contains(groupId)) {
         return false;
       }
@@ -777,7 +424,8 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     }
 
     /** The payload of one group message: a fixed shape, whatever SOAR adds later. */
-    private ObjectNode payload(JsonNode e) {
+    @Override
+    protected ObjectNode payload(JsonNode e) {
       ObjectNode p = Json.MAPPER.createObjectNode();
       p.put("group", e.path("group").asString(""));
       p.put("groupId", e.path("groupId").asString(""));
@@ -797,117 +445,11 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
       return p;
     }
 
-    private static JsonNode copy(JsonNode e, String field) {
-      JsonNode v = e.get(field);
-      return v == null ? Json.MAPPER.nullNode() : v.deepCopy();
-    }
-
-    /**
-     * Saves the place unless SOAR refused the node's place since {@code mine} (a 409 moved it on:
-     * the place written then must stay). False if it was not saved.
-     */
-    private synchronized boolean save(int mine, EventStream.Position p) {
-      if (epoch != mine) {
-        return false;
-      }
-      save(p);
-      return true;
-    }
-
-    /** Saves the place; a full context keeps it in memory and says so, and nothing is lost. */
-    private synchronized void save(EventStream.Position p) {
-      saved = p;
-      try {
-        host.context(Context.Level.NODE).set(PLACE_KEY, place(soar, p));
-        if (contextWords != null) {
-          contextWords = null;
-          showAlarm();
-        }
-      } catch (ContextFull full) {
-        if (contextWords == null) {
-          contextWords =
-              "The node's context is full: its place in SOAR's events is kept in memory only,"
-                  + " so after a restart messages since it was last saved come again. Free"
-                  + " room in the context.";
-          host.log().warn(contextWords + " (" + Why.of(full) + ")");
-          showAlarm();
-        }
-      }
-    }
-
-    /**
-     * The flow refused a message: this node keeps its place at the last message handed over,
-     * drops what it holds, steps out of the stream, waits, and steps back in from there.
-     */
-    private void busy(Overloaded e) throws InterruptedException {
-      Duration wait;
-      synchronized (this) {
-        ready = false;
-        holding = true;
-        queue.clear();
-        planned = saved;
-        wait = busyWait;
-        busyWait = busyWait.multipliedBy(2).compareTo(BUSY_MAX) > 0 ? BUSY_MAX : busyWait.multipliedBy(2);
-      }
-      host.log().warn("A message was refused, the flow is backed up: " + Why.of(e) + "; trying again in " + wait.toSeconds() + " s from that message");
-      try {
-        pause(wait);
-      } finally {
-        synchronized (this) {
-          holding = false;
-        }
-      }
-      stepBackIn();
-    }
-
-    // ---- the stream's calls ----
-
-    @Override
-    public TriggerHost<?> host() {
-      return host;
-    }
-
-    @Override
-    public synchronized EventStream.Position position() {
-      return planned;
-    }
-
-    @Override
-    public String type() {
-      return EventStream.TYPE;
-    }
-
-    @Override
-    public synchronized Set<String> entries() {
-      return groups == null ? null : Set.copyOf(groups);
-    }
-
-    @Override
-    public synchronized boolean ready() {
-      return ready && !stopped;
-    }
-
-    @Override
-    public void startAt(JsonNode cursor) {
-      startAt(cursor, EventStream.idAt(cursor));
-    }
-
-    @Override
-    public void startAt(JsonNode cursor, Long lastId) {
-      EventStream.Position p = new EventStream.Position(cursor.deepCopy(), lastId);
-      synchronized (this) {
-        planned = p;
-      }
-      save(p);
-      host.log().info("Listening to " + following() + " from now");
-    }
 
     /** What the node follows, in words: 'client-x', 'client-x' and 'ops', or every group. */
-    private String following() {
-      Set<String> mine;
-      synchronized (this) {
-        mine = groups;
-      }
+    @Override
+    protected String following() {
+      Set<String> mine = wantedEntries();
       if (mine == null) {
         return "every group";
       }
@@ -921,117 +463,5 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           : String.join(", ", shown.subList(0, shown.size() - 1)) + " and " + shown.getLast();
     }
 
-    @Override
-    public synchronized boolean offer(EventStream.Page page) {
-      if (!ready || stopped) {
-        return false;
-      }
-      if (!queue.offer(page)) {
-        ready = false;
-        return false;
-      }
-      planned = planned.after(page);
-      return true;
-    }
-
-    @Override
-    public void gap(JsonNode oldest, JsonNode current, Boolean ahead) {
-      EventStream.Position p =
-          new EventStream.Position(current.deepCopy(), EventStream.idAt(current));
-      synchronized (this) {
-        queue.clear();
-        planned = p;
-        epoch++;
-        gapWords =
-            Boolean.TRUE.equals(ahead)
-                ? "SOAR's event position went back (was SOAR restored from a backup?): this node"
-                    + " goes on from SOAR's current position, and messages posted between the"
-                    + " backup and now may have been missed."
-                    + HOW_TO_CLEAR
-                : ahead == null
-                    ? "Messages may have been missed: SOAR refused this node's place in its events"
-                        + " (older than SOAR keeps them, 7 days unless set otherwise in SOAR, or"
-                        + " SOAR's position went back after a restore from a backup). It goes on"
-                        + " from SOAR's current position."
-                        + HOW_TO_CLEAR
-                    : "Messages were missed: this node's place in SOAR's events is older than"
-                        + " SOAR keeps them (7 days unless set otherwise in SOAR). It goes on from"
-                        + " now."
-                        + HOW_TO_CLEAR;
-      }
-      synchronized (this) {
-        save(p);
-      }
-      host.log().warn(gapWords);
-      showAlarm();
-    }
-
-    @Override
-    public void unknown(Set<String> groupIds) {
-      synchronized (this) {
-        for (String id : groupIds) {
-          String n = names.get(id);
-          unknown.add(n == null || n.isEmpty() ? id : n + " (" + id + ")");
-        }
-        if (groups != null) {
-          groups.removeAll(groupIds);
-          if (groups.isEmpty()) {
-            ready = false;
-          }
-        }
-        hasUnknown = true;
-      }
-      host.log().warn(unknownWords());
-      showAlarm();
-    }
-
-    @Override
-    public void trouble(String words, boolean outage) {
-      boolean first;
-      synchronized (this) {
-        first = !words.equals(troubleWords);
-        troubleWords = words;
-        this.outage = outage;
-      }
-      if (first) {
-        host.log().warn(words);
-      }
-      showAlarm();
-    }
-
-    @Override
-    public void fine() {
-      boolean was;
-      synchronized (this) {
-        was = troubleWords != null;
-        troubleWords = null;
-      }
-      if (was) {
-        host.log().info("SOAR's events can be read again");
-        showAlarm();
-      }
-    }
-
-    /** The alarm: the trouble of the last poll, else what stays until a reset, else none. */
-    private void showAlarm() {
-      String words;
-      synchronized (this) {
-        words =
-            troubleWords != null
-                ? troubleWords
-                : gapWords != null
-                    ? gapWords
-                    : hasUnknown ? unknownWords() : contextWords;
-      }
-      try {
-        if (words == null) {
-          host.clearAlarm();
-        } else {
-          host.alarm(words);
-        }
-      } catch (TriggerDisabled replaced) {
-        // a replaced instance: its alarm is no longer its own
-      }
-    }
   }
 }

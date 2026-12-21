@@ -30,7 +30,7 @@ class SoarGroupInTest {
     soar = new FakeEvents();
     EventStream.waitSeconds = 1;
     EventStream.testWait = Duration.ofMillis(50);
-    SoarGroupIn.testWait = Duration.ofMillis(50);
+    EventReader.testWait = Duration.ofMillis(50);
     Integration.Shared.forget();
   }
 
@@ -42,7 +42,7 @@ class SoarGroupInTest {
     soar.close();
     EventStream.waitSeconds = 30;
     EventStream.testWait = null;
-    SoarGroupIn.testWait = null;
+    EventReader.testWait = null;
     await(() -> EventStream.running() == 0, "every stream ended");
     for (Running r : running) {
       assertThat(String.join("\n", r.host().logLines)).doesNotContain(FakeEvents.KEY);

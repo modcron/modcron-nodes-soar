@@ -24,7 +24,7 @@ class SoarGroupInEngineTest {
     soar = new FakeEvents();
     EventStream.waitSeconds = 1;
     EventStream.testWait = Duration.ofMillis(50);
-    SoarGroupIn.testWait = Duration.ofMillis(50);
+    EventReader.testWait = Duration.ofMillis(50);
     Integration.Shared.forget();
   }
 
@@ -36,7 +36,7 @@ class SoarGroupInEngineTest {
     soar.close();
     EventStream.waitSeconds = 30;
     EventStream.testWait = null;
-    SoarGroupIn.testWait = null;
+    EventReader.testWait = null;
     SoarGroupInTest.await(() -> EventStream.running() == 0, "the shared poll ended");
     assertThat(String.join("\n", h.log())).doesNotContain(FakeEvents.KEY);
   }
