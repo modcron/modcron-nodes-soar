@@ -344,9 +344,18 @@ class SoarIntegrationDatatableInRecordedTest {
   }
 
   @Test
-  void onSoar1414TheNodeOnEveryTableSharesThePollChosenFromSoarsCapabilities() {
-    // Made up from the recording: the same capabilities with SOAR's version 1.4.14.
-    soar.changeCapabilities = b -> b.put("serverVersion", "1.4.14");
+  void onASoarWithTheTablesWildcardFeatureTheNodeOnEveryTableSharesThePoll() {
+    // Made up from the recording (until SOAR's 1.4.14 one comes): the same capabilities with
+    // events.datatables listing the feature tables-wildcard.
+    soar.changeCapabilities =
+        b -> {
+          for (JsonNode c : b.path("capabilities")) {
+            if (c.path("id").asString("").equals("events.datatables")) {
+              ((tools.jackson.databind.node.ObjectNode) c).putArray("features").add("tables-wildcard");
+            }
+          }
+          return b;
+        };
     var every = start(host(config(null, null, List.of(), false), -1));
     var open = start(host(config("orders", "Open", List.of(), false), -1));
     SoarGroupInTest.await(() -> place(every) != null && place(open) != null, "both from now");
@@ -356,13 +365,20 @@ class SoarIntegrationDatatableInRecordedTest {
   }
 
   @Test
-  void whetherASoarTakesEveryTableGoesBySoarsVersion() {
+  void whetherASoarTakesEveryTableGoesBySoarsFeatureOnDatatableEvents() {
     var f = Json.MAPPER;
-    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.4.14\"}"))).isTrue();
-    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.5.0\"}"))).isTrue();
-    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.4.13\"}"))).isFalse();
-    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.4.13-SNAPSHOT\"}"))).isFalse();
-    assertThat(EventStream.tablesWildcard(f.readTree("{}"))).isFalse();
+    String with =
+        "{\"serverVersion\":\"1.4.14\",\"capabilities\":[{\"id\":\"events.group-messages\","
+            + "\"features\":[]},{\"id\":\"events.datatables\",\"features\":[\"tables-wildcard\"]}]}";
+    String empty = "{\"capabilities\":[{\"id\":\"events.datatables\",\"features\":[]}]}";
+    String none = "{\"serverVersion\":\"9.9.9\",\"capabilities\":[{\"id\":\"events.datatables\"}]}";
+    String elsewhere =
+        "{\"capabilities\":[{\"id\":\"events.group-messages\",\"features\":[\"tables-wildcard\"]},"
+            + "{\"id\":\"events.datatables\",\"features\":[]}]}";
+    assertThat(EventStream.tablesWildcard(f.readTree(with))).isTrue();
+    assertThat(EventStream.tablesWildcard(f.readTree(empty))).isFalse();
+    assertThat(EventStream.tablesWildcard(f.readTree(none))).isFalse(); // a version says nothing
+    assertThat(EventStream.tablesWildcard(f.readTree(elsewhere))).isFalse();
     assertThat(EventStream.tablesWildcard(null)).isFalse();
   }
 

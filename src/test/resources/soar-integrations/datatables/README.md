@@ -28,3 +28,5 @@ Each file is `{request, response}`. The key is masked as `mck_…`.
 | `events-dt-star-and-view.json` | from a later build: `tables=*,orders:Open`, every table plus the view's matching (a second table `tickets`; one name in the two files above changed to `ben`) |
 | `events-dt-star-and-plain-table.json` | `tables=orders,*`: both entries appear for a change to `orders` |
 | `events-dt-star-404-unknown-table.json` | `tables=*,invoices`: 404 for the unknown table next to `*` |
+
+**Made up from these:** the capabilities with `events.datatables` listing the feature `tables-wildcard` (SOAR 1.4.14 adds `features` to every capability), until SOAR's own recording of it comes.

@@ -49,24 +49,35 @@ final class EventStream {
   /** The event type of a datatable record's change. */
   static final String RECORD = "datatable.record";
 
-  /**
-   * The first SOAR whose {@code tables=} takes {@code *} (every table, next to other entries). On
-   * an older SOAR a node on every table polls on its own (one more of SOAR's 16 polls per key),
-   * without a word beyond one debug line.
-   */
-  static final String TABLES_WILDCARD_SINCE = "1.4.14";
+  /** The feature SOAR lists on {@code events.datatables} when its {@code tables=} takes {@code *}. */
+  static final String TABLES_WILDCARD = "tables-wildcard";
 
   /** Tests only: when set, whether every SOAR takes {@code tables=*}. */
   static volatile Boolean wildcardForTests;
 
-  /** Whether the SOAR whose capabilities these are takes {@code tables=*}. */
+  /**
+   * Whether the SOAR whose capabilities these are takes {@code tables=*} (every table, next to
+   * other entries): its {@code events.datatables} lists the feature {@value #TABLES_WILDCARD}. No
+   * {@code features}, or the feature not in them (SOAR 1.4.13): a node on every table polls on its
+   * own (one more of SOAR's 16 polls per key), without a word beyond one debug line.
+   */
   static boolean tablesWildcard(JsonNode caps) {
     if (wildcardForTests != null) {
       return wildcardForTests;
     }
-    return caps != null
-        && !EventReader.older(caps.path("serverVersion").asString(""), TABLES_WILDCARD_SINCE)
-        && !caps.path("serverVersion").asString("").isBlank();
+    if (caps == null) {
+      return false;
+    }
+    for (JsonNode c : caps.path("capabilities")) {
+      if (SoarIntegrationDatatableIn.CAPABILITY.equals(c.path("id").asString(""))) {
+        for (JsonNode f : c.path("features")) {
+          if (TABLES_WILDCARD.equals(f.asString(""))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /** The {@code tables=} entry for every table. */
