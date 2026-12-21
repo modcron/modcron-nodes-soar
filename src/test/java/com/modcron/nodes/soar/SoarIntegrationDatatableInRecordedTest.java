@@ -344,6 +344,17 @@ class SoarIntegrationDatatableInRecordedTest {
   }
 
   @Test
+  void whetherASoarTakesEveryTableGoesBySoarsVersion() {
+    var f = Json.MAPPER;
+    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.4.14\"}"))).isTrue();
+    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.5.0\"}"))).isTrue();
+    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.4.13\"}"))).isFalse();
+    assertThat(EventStream.tablesWildcard(f.readTree("{\"serverVersion\":\"1.4.13-SNAPSHOT\"}"))).isFalse();
+    assertThat(EventStream.tablesWildcard(f.readTree("{}"))).isFalse();
+    assertThat(EventStream.tablesWildcard(null)).isFalse();
+  }
+
+  @Test
   void theDraftCheckRefusesAChangeThatDoesNotHappenThere() {
     var n = new SoarIntegrationDatatableIn();
     var d = TestHost.draft(true, true, java.util.Set.of());

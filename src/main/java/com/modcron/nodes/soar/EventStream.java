@@ -50,11 +50,11 @@ final class EventStream {
   static final String RECORD = "datatable.record";
 
   /**
-   * The first SOAR whose {@code tables=} takes {@code *} (every table, next to other entries); null
-   * while no released SOAR has it. On an older SOAR a node on every table polls on its own (one
-   * more of SOAR's 16 polls per key), without a word beyond one debug line.
+   * The first SOAR whose {@code tables=} takes {@code *} (every table, next to other entries). On
+   * an older SOAR a node on every table polls on its own (one more of SOAR's 16 polls per key),
+   * without a word beyond one debug line.
    */
-  static final String TABLES_WILDCARD_SINCE = null;
+  static final String TABLES_WILDCARD_SINCE = "1.4.14";
 
   /** Tests only: when set, whether every SOAR takes {@code tables=*}. */
   static volatile Boolean wildcardForTests;
@@ -64,8 +64,7 @@ final class EventStream {
     if (wildcardForTests != null) {
       return wildcardForTests;
     }
-    return TABLES_WILDCARD_SINCE != null
-        && caps != null
+    return caps != null
         && !EventReader.older(caps.path("serverVersion").asString(""), TABLES_WILDCARD_SINCE)
         && !caps.path("serverVersion").asString("").isBlank();
   }
