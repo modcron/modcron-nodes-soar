@@ -345,6 +345,139 @@ class SoarIntegrationDatatableTest {
   }
 
   @Test
+  void anEmptyInsertIsRefusedBeforeAnythingIsSent() {
+    route("datatables-insert");
+    start(Map.of("operation", "insert", "table", "orders"));
+    h.send("[]");
+    assertThat(h.nextError().error().what()).isEqualTo("There is no record to insert. Nothing was sent.");
+    assertThat(calls("POST")).isEmpty();
+  }
+
+  @Test
+  void aRecordThatIsNotAnObjectIsRefusedBeforeAnythingIsSent() {
+    route("datatables-insert");
+    start(Map.of("operation", "insert", "table", "orders"));
+    h.send("[{\"title\": \"x\"}, 5]");
+    assertThat(h.nextError().error().what()).isEqualTo("Each record to insert must be a JSON object");
+    h.send("\"just text\"");
+    assertThat(h.nextError().error().what())
+        .isEqualTo("The record to insert must be a JSON object, or a list of them");
+    assertThat(calls("POST")).isEmpty();
+  }
+
+  @Test
+  void aRecordNumberThatIsNotANumberIsRefused() {
+    route("datatables-record");
+    start(Map.of("operation", "read", "table", "orders", "record", "{{payload.n}}"));
+    h.send("{\"n\": \"abc\"}");
+    assertThat(h.nextError().error().what()).isEqualTo("The record must be a number (#), not 'abc'");
+    h.send("{\"n\": \"1.5\"}");
+    assertThat(h.nextError().error().what()).isEqualTo("The record must be a number (#), not '1.5'");
+    assertThat(calls("GET")).isEmpty();
+  }
+
+  @Test
+  void anExpectedVersionThatIsNotANumberIsRefused() {
+    route("datatables-update-operators");
+    start(Map.of("operation", "update", "table", "orders", "record", "1", "expectedVersion", "abc"));
+    h.send("{\"status\": \"done\"}");
+    assertThat(h.nextError().error().what())
+        .isEqualTo("The expected version must be a number, not 'abc'");
+    assertThat(calls("PATCH")).isEmpty();
+  }
+
+  @Test
+  void a409ToAnythingButAnUpdateIsAPlainError() {
+    // Made up: SOAR's 409 answer to a delete.
+    soar.on(
+        "DELETE",
+        java.util.regex.Pattern.quote(pathOf("datatables-delete")),
+        s -> reply("datatables-update-409-conflict"));
+    start(Map.of("operation", "delete", "table", "orders", "record", "2"));
+    h.send("{\"x\": 1}");
+    Message err = h.nextError();
+    assertThat(err.payload().has("conflict")).isFalse();
+    assertThat(err.error().what()).contains("record #1 is at version 2");
+  }
+
+  @Test
+  void anInsertIsRefusedByNameWhenSoarListsOnlyAReadAtItsPath() {
+    // Made up from the recording: datatable.write lists GET where the insert is.
+    soar.close();
+    try {
+      soar = new FakeSoar();
+    } catch (java.io.IOException e) {
+      throw new AssertionError(e);
+    }
+    Integration.Shared.forget();
+    JsonNode caps = rec("capabilities").path("response").path("body").deepCopy();
+    for (JsonNode c : caps.path("capabilities")) {
+      if (c.path("id").asString().equals("datatable.write")) {
+        ((tools.jackson.databind.node.ObjectNode) c).put("method", "GET");
+        for (JsonNode e : c.path("endpoints")) {
+          if (e.path("path").asString().equals("/datatables/{table}/records")) {
+            ((tools.jackson.databind.node.ObjectNode) e).put("method", "GET");
+          }
+        }
+      }
+    }
+    soar.on("GET", API + "/capabilities", s -> FakeSoar.Reply.json(200, caps.toString()));
+    route("datatables-insert");
+    start(Map.of("operation", "insert", "table", "orders"));
+    h.send("{\"title\": \"x\"}");
+    assertThat(h.nextError().error().what())
+        .startsWith("SOAR does not offer insert to this integration: Write datatable records");
+    assertThat(calls("POST")).isEmpty();
+  }
+
+  @Test
+  void theDraftCheckAsksForTheTableAndTheRecord() {
+    var n = new SoarIntegrationDatatable();
+    var d = TestHost.draft(true, true, java.util.Set.of());
+    java.util.function.Function<Map<String, Object>, SoarIntegrationDatatable.Config> cfg =
+        m ->
+            new SoarIntegrationDatatable.Config(
+                "soar", (String) m.get("operation"), (String) m.get("table"), (String) m.get("record"),
+                null, null, null, null, null, null, null, null, null, null, null);
+    assertThat(n.validate(cfg.apply(Map.of("operation", "read")), d))
+        .anyMatch(p -> p.field().equals("table"))
+        .anyMatch(p -> p.field().equals("record"));
+    assertThat(n.validate(cfg.apply(Map.of("operation", "query", "table", "orders")), d))
+        .noneMatch(p -> p.field().equals("table") || p.field().equals("record"));
+    assertThat(n.validate(cfg.apply(Map.of("operation", "list-tables")), d))
+        .noneMatch(p -> p.field().equals("table"));
+    assertThat(n.validate(cfg.apply(Map.of("operation", "delete", "table", "orders")), d))
+        .anyMatch(p -> p.field().equals("record"));
+    assertThat(n.validate(cfg.apply(Map.of("operation", "drop")), d))
+        .anyMatch(p -> p.field().equals("operation"));
+  }
+
+  @Test
+  void aTableIdWithSpecialCharactersIsEscapedInThePath() {
+    soar.on("GET", API + "/datatables/.*", s -> reply("datatables-records-view"));
+    start(Map.of("operation", "query", "table", "my table?x"));
+    h.send("{}");
+    h.next("out");
+    assertThat(calls("GET").getFirst().path()).isEqualTo(API + "/datatables/my%20table%3Fx/records");
+    assertThat(calls("GET").getFirst().query()).isNull();
+  }
+
+  @Test
+  void anUpdateOrDeleteWhoseAnswerWasLostIsNotSentAgain() {
+    soar.on("PATCH", java.util.regex.Pattern.quote(pathOf("datatables-update-operators")), FakeSoar.Reply.drop());
+    soar.on("DELETE", java.util.regex.Pattern.quote(pathOf("datatables-delete")), FakeSoar.Reply.drop());
+    start(Map.of("operation", "update", "table", "orders", "record", "1"));
+    h.send("{\"$inc\": {\"amount\": 60}}");
+    assertThat(h.nextError().error().what()).contains("may or may not have been carried out");
+    assertThat(calls("PATCH")).hasSize(1);
+    h.close();
+    start(Map.of("operation", "delete", "table", "orders", "record", "2"));
+    h.send("{}");
+    assertThat(h.nextError().error().what()).contains("may or may not have been carried out");
+    assertThat(calls("DELETE")).hasSize(1);
+  }
+
+  @Test
   void simulatedItSendsNothing() {
     route("datatables-update-operators");
     start(Map.of("operation", "update", "table", "orders", "record", "1"), true);

@@ -383,6 +383,126 @@ class SoarIntegrationDatatableInRecordedTest {
   }
 
   @Test
+  void thePayloadSaysWhenTheChangeWasMadeAndThatItWasThisIntegrations() {
+    soar.then(D + "events-dt-inserted");
+    var r = start(host(config("orders", null, List.of(), true), 0));
+    awaitScript();
+    JsonNode p = payload(r, 0);
+    assertThat(p.path("changedAt").asString()).isEqualTo("2026-12-20T23:01:53.802Z");
+    assertThat(p.path("viaIntegration").asBoolean()).isTrue();
+    assertThat(p.path("record").asLong()).isEqualTo(1);
+    assertThat(p.path("version").asLong()).isEqualTo(1);
+  }
+
+  @Test
+  void theStartCheckNamesDatatableChangesWhenSoarHasThemOff() {
+    soar.capabilities = D + "capabilities-datatables-off";
+    var r = start(host(config("orders", null, List.of(), false), 0));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm).contains("'Datatable changes (events)'");
+  }
+
+  @Test
+  void aGroupNodeAndATableNodeOnOneStreamEachGetOnlyTheirOwn() {
+    soar.then(D + "events-mixed-messages-and-records");
+    soar.when = q -> q.containsKey("groups") && q.containsKey("tables");
+    var table = start(host(config("orders", null, List.of(), true), 8));
+    var group = startGroupIn(host(new SoarGroupIn.Config("soar", List.of("g-1"), false, false), 8));
+    awaitScript();
+    var asked = soar.answered.isEmpty() ? null : soar.polls.stream()
+        .filter(q -> q.containsKey("groups") && q.containsKey("tables")).findFirst().orElseThrow();
+    assertThat(asked).containsEntry("types", "datatable.record,group.message")
+        .containsEntry("groups", "g-1").containsEntry("tables", "orders");
+    assertThat(changes(table)).containsExactly("4:inserted");
+    assertThat(group.host().emitted).hasSize(2);
+    for (Object[] e : group.host().emitted) {
+      assertThat(((Message) e[1]).payload().path("groupId").asString()).isEqualTo("g-1");
+    }
+  }
+
+  @Test
+  void aTableNodeJoiningWhileAGroupNodesPollIsOpenIsNotKeptWaiting() {
+    soar.holdMillis = 10_000; // a long-poll with nothing new, held at SOAR
+    var group = startGroupIn(host(new SoarGroupIn.Config("soar", List.of(), false, false), 8));
+    SoarGroupInTest.await(() -> !soar.polls.isEmpty(), "the group node's poll");
+    SoarGroupInTest.quiet();
+    long t0 = System.nanoTime();
+    start(host(config("orders", null, List.of(), false), 8));
+    SoarGroupInTest.await(
+        () -> soar.polls.stream().anyMatch(q -> "orders".equals(q.get("tables"))), "a poll for the table too");
+    assertThat(System.nanoTime() - t0).isLessThan(java.time.Duration.ofSeconds(5).toNanos());
+    assertThat(group.host().alarm).isNull();
+  }
+
+  @Test
+  void anAskCoversOnlyWhatItAskedForOfEachType() {
+    String g = EventStream.TYPE;
+    String t = EventStream.RECORD;
+    var both = new EventStream.Ask(java.util.Set.of(g, t), java.util.Set.of("g-1"), java.util.Set.of("orders"));
+    assertThat(both.covers(g, java.util.Set.of("g-1"))).isTrue();
+    assertThat(both.covers(g, null)).isFalse();
+    assertThat(both.covers(t, java.util.Set.of("orders"))).isTrue();
+    assertThat(both.covers(t, java.util.Set.of("orders:Open"))).isFalse();
+    assertThat(both.covers(t, null)).isFalse();
+    var groupsOnly = new EventStream.Ask(java.util.Set.of(g), null, null);
+    assertThat(groupsOnly.covers(t, null)).isFalse();
+    var star = new EventStream.Ask(java.util.Set.of(t), null, java.util.Set.of("*", "orders:Open"));
+    assertThat(star.covers(t, null)).isTrue();
+    assertThat(star.covers(t, java.util.Set.of("tickets"))).isTrue();
+  }
+
+  @Test
+  void aNotFoundNamingAGroupAndATableDropsEachFromItsOwnType() {
+    // Made up: SOAR has no recording of one 404 naming a group and a table.
+    soar.then("raw:404:{\"ok\":false,\"error\":\"no group 'g-9', no table 'nope'\",\"unknown\":[\"g-9\",\"nope\"]}");
+    soar.when = q -> q.getOrDefault("groups", "").contains("g-9") && q.getOrDefault("tables", "").contains("nope");
+    TestHost<SoarGroupIn.Config> gh = host(new SoarGroupIn.Config("soar", List.of("g-1", "g-9"), false, false), 8);
+    gh.context(Context.Level.NODE).set(SoarGroupIn.GROUPS_KEY, Json.MAPPER.readTree("{\"g-1\":\"g-1\",\"g-9\":\"g-9\"}"));
+    var group = startGroupIn(gh);
+    var nope = start(host(config("nope", null, List.of(), false), 8));
+    var orders = start(host(config("orders", null, List.of(), false), 8));
+    awaitScript();
+    soar.when = null;
+    SoarGroupInTest.await(() -> group.host().alarm != null && nope.host().alarm != null, "both alarms");
+    assertThat(group.host().alarm).contains("g-9");
+    assertThat(nope.host().alarm).startsWith("SOAR has no table 'nope'");
+    assertThat(orders.host().alarm).isNull();
+    int from = soar.polls.size();
+    SoarGroupInTest.await(() -> soar.polls.size() > from, "the next poll");
+    var q = soar.polls.getLast();
+    assertThat(q.get("groups")).isEqualTo("g-1");
+    assertThat(q.get("tables")).isEqualTo("orders");
+  }
+
+  @Test
+  void aNewNodeOnATableSoarDoesNotKnowIsToldAtTheFirstPoll() {
+    soar.then(D + "events-dt-404-unknown-table");
+    soar.when = q -> !q.containsKey("after") && "nope".equals(q.get("tables"));
+    var r = start(host(config("nope", null, List.of(), false), -1));
+    awaitScript();
+    SoarGroupInTest.await(() -> r.host().alarm != null, "its alarm");
+    assertThat(r.host().alarm).startsWith("SOAR has no table 'nope'");
+  }
+
+  @Test
+  void besideEveryTableAnUnknownTableIsNotAskedForAgainWhenAnotherNodeJoinsWithIt() {
+    EventStream.wildcardForTests = true;
+    soar.then(D + "events-dt-star-404-unknown-table");
+    soar.when = q -> "*,invoices".equals(q.get("tables"));
+    start(host(config(null, null, List.of(), false), 0));
+    start(host(config("invoices", null, List.of(), false), 0));
+    awaitScript();
+    soar.when = null;
+    var late = start(host(config("invoices", null, List.of(), false), 0));
+    SoarGroupInTest.await(() -> late.host().alarm != null, "its alarm at once");
+    int from = soar.polls.size();
+    SoarGroupInTest.quiet();
+    for (var q : soar.polls.subList(from, soar.polls.size())) {
+      assertThat(q.getOrDefault("tables", "")).doesNotContain("invoices");
+    }
+  }
+
+  @Test
   void theDraftCheckRefusesAChangeThatDoesNotHappenThere() {
     var n = new SoarIntegrationDatatableIn();
     var d = TestHost.draft(true, true, java.util.Set.of());

@@ -354,19 +354,26 @@ class SoarGroupInTest {
     // The rest of the old page must not go on after SOAR refused the place.
     Running before = behindBy("one", "two", "three");
     long[] gapAt = new long[1];
+    var hookDone = new java.util.concurrent.CountDownLatch(1);
     before.host().afterEmit =
         () -> {
           before.host().afterEmit = null;
-          soar.post("g-1", "anna", "lost");
-          soar.forgetUpTo(soar.current()); // the stream's next poll is too old: 409
-          gapAt[0] = soar.current();
+          // SOAR's window moves past where the stream stands (whether its poll is open or not):
+          // the stream's poll is refused with 409. Nothing is posted here, so the stream cannot
+          // have moved on past the window first (it once did, under load, and the test failed).
+          long at = soar.current();
+          soar.forgetUpTo(at + 1);
+          gapAt[0] = at;
           Running r = running.getLast();
           await(
               () -> r.host().alarm != null && r.host().alarm.contains("missed"),
               "the 409 handled while the page is under way");
+          hookDone.countDown();
         };
     Running r = start(before.host());
-    await(() -> gapAt[0] != 0 && r.host().afterEmit == null, "the first");
+    // Until the hook has returned, so the hand-over has gone on after the 409 (the test once
+    // checked the place while the 409 was still on its way, under load).
+    await(() -> hookDone.getCount() == 0, "the first, and the 409 handled meanwhile");
     quiet();
     assertThat(texts(r)).containsExactly("one");
     assertThat(place(r).path("lastId").asLong()).isEqualTo(gapAt[0]);

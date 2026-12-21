@@ -145,6 +145,7 @@ final class FakeEvents implements AutoCloseable {
     try {
       oldest = id;
       events.removeIf(e -> e.path("id").asLong() <= id);
+      more.signalAll();
     } finally {
       lock.unlock();
     }
@@ -294,6 +295,19 @@ final class FakeEvents implements AutoCloseable {
           return;
         }
         while (true) {
+          if (after < oldest) {
+            // The window moved past this poll's cursor while it waited (forgetUpTo): answered as
+            // a new poll from that cursor would be, so a test meets the 409 whatever the timing.
+            send(
+                ex,
+                409,
+                "{\"ok\":false,\"error\":\"cursor too old\",\"oldest\":"
+                    + oldest
+                    + ",\"current\":"
+                    + current
+                    + "}");
+            return;
+          }
           if (closing) {
             send(ex, 200, answer(after, List.of()));
             return;

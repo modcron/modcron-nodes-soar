@@ -41,6 +41,9 @@ final class RecordedEvents implements AutoCloseable {
    */
   volatile java.util.function.Predicate<Map<String, String>> when;
 
+  /** How long a made-up empty answer is held (a long-poll with nothing new). */
+  volatile long holdMillis = 200;
+
   /** The recordings answered, in order. */
   final List<String> answered = new CopyOnWriteArrayList<>();
 
@@ -115,11 +118,17 @@ final class RecordedEvents implements AutoCloseable {
           }
           if (next != null) {
             answered.add(next);
+            if (next.startsWith("raw:")) {
+              // Made up: "raw:<status>:<body>", for an answer SOAR has no recording of.
+              String[] parts = next.split(":", 3);
+              send(ex, Integer.parseInt(parts[1]), parts[2], Map.of());
+              return;
+            }
             answer(ex, next);
             return;
           }
           // Made up: nothing new, held a moment, then empty with the same cursor.
-          Thread.sleep(200);
+          Thread.sleep(holdMillis);
           String cursor = q.getOrDefault("after", "0");
           send(ex, 200, "{\"ok\":true,\"cursor\":" + cursor + ",\"events\":[]}", Map.of());
         }
