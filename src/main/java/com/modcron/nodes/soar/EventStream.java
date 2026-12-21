@@ -327,6 +327,11 @@ final class EventStream {
   private final List<Member> members = new ArrayList<>();
   /** Per event type, the entries SOAR said it does not know (404). */
   private final Map<String, Set<String>> dropped = new HashMap<>();
+  /**
+   * Per event type, when SOAR last refused it (403: its capability switched off) in a poll that
+   * also asked for other types: left out for {@link #REFUSED_WAIT}, so the other nodes go on.
+   */
+  private final Map<String, Long> switchedOff = new HashMap<>();
   private Thread thread;
   private boolean polling;
   private Position polledFrom;
@@ -597,7 +602,13 @@ final class EventStream {
     Map<String, Set<String>> asked = new HashMap<>();
     lock.lock();
     try {
+      long now = System.nanoTime();
+      switchedOff.values().removeIf(since -> now - since >= REFUSED_WAIT.toNanos());
       for (String t : List.copyOf(types)) {
+        if (switchedOff.containsKey(t)) {
+          types.remove(t);
+          continue;
+        }
         if (every.contains(t) && OUTBOUND.equals(t)) {
           // Never every address: SOAR counts an address as read only while a poll names it, so
           // the poll names exactly the addresses of the running nodes.
@@ -667,7 +678,9 @@ final class EventStream {
       outageTries = 0;
       throttledSince = 0;
       for (Member m : ready) {
-        m.fine();
+        if (ask.types().contains(m.type())) {
+          m.fine();
+        }
       }
       if (limit < startLimit) {
         limit = Math.min(startLimit, limit * 2);
@@ -750,6 +763,22 @@ final class EventStream {
       limit = Math.max(1, limit / 2);
       return;
     }
+    String type = typeOf(Integration.capabilityOf(f));
+    if (status == 403 && type != null && ask.types().contains(type) && ask.types().size() > 1) {
+      // Only this type's capability is off: its nodes get the alarm, the others go on at once.
+      lock.lock();
+      try {
+        switchedOff.put(type, System.nanoTime());
+      } finally {
+        lock.unlock();
+      }
+      for (Member m : ready) {
+        if (type.equals(m.type())) {
+          m.trouble(f.getMessage(), false);
+        }
+      }
+      return;
+    }
     boolean outage = f.kind().outage();
     String words = f.getMessage();
     if (status == 429) {
@@ -820,6 +849,19 @@ final class EventStream {
       }
     }
     return per;
+  }
+
+  /** The event type a capability brings, or null. */
+  static String typeOf(String capability) {
+    if (capability == null) {
+      return null;
+    }
+    return switch (capability) {
+      case CAPABILITY -> TYPE;
+      case SoarIntegrationDatatableIn.CAPABILITY -> RECORD;
+      case OUTBOUND_CAPABILITY -> OUTBOUND;
+      default -> null;
+    };
   }
 
   private static Duration waitOf(Duration d) {

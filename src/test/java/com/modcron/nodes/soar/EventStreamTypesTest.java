@@ -36,6 +36,15 @@ class EventStreamTypesTest {
   }
 
   @Test
+  void eachEventCapabilityNamesItsType() {
+    assertThat(EventStream.typeOf("events.group-messages")).isEqualTo(EventStream.TYPE);
+    assertThat(EventStream.typeOf("events.datatables")).isEqualTo(EventStream.RECORD);
+    assertThat(EventStream.typeOf("events.bot-outbound")).isEqualTo(EventStream.OUTBOUND);
+    assertThat(EventStream.typeOf("bot.message")).isNull();
+    assertThat(EventStream.typeOf(null)).isNull();
+  }
+
+  @Test
   void anAskForAddressesCoversOnlyTheAddressesItNames() {
     assertThat(ALL.covers(EventStream.OUTBOUND, Set.of("ticket-intake"))).isTrue();
     assertThat(ALL.covers(EventStream.OUTBOUND, Set.of("other"))).isFalse();

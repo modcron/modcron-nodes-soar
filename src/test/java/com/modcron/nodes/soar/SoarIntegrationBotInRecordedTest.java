@@ -386,6 +386,27 @@ class SoarIntegrationBotInRecordedTest {
   }
 
   @Test
+  void theCapabilitySwitchedOffIsNamedAndAGroupInBesideGoesOn() {
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    soar.then(A + "events-403-bot-outbound-off", A + "events-mixed-group-and-bot-outbound");
+    // The 403 answers the first poll of both nodes; the next, for the group alone, the mixed page.
+    soar.when =
+        q -> "bot.outbound,group.message".equals(q.get("types"))
+            ? soar.answered.isEmpty()
+            : !soar.answered.isEmpty() && "group.message".equals(q.get("types"));
+    var group = startGroupIn(host(new SoarGroupIn.Config("soar", List.of(), false, false), 4));
+    var bot = start(host(config("ticket-intake"), 4));
+    SoarGroupInTest.await(() -> !bot.host().alarms.isEmpty(), "the alarm");
+    assertThat(bot.host().alarms)
+        .contains(
+            "SOAR has switched off 'Messages to its addresses (events)' for this integration:"
+                + " turn it on in SOAR → Settings → Modcron");
+    SoarGroupInTest.await(() -> group.host().emitted.size() == 2, "the group's messages");
+    assertThat(group.host().alarm).isNull();
+    assertThat(bot.host().emitted).isEmpty();
+  }
+
+  @Test
   void aPlaceTooOldGoesOnFromNowWithAnAlarmThatSaysMessagesWereMissed() {
     soar.onAddresses("GET /addresses", A + "addresses-list");
     soar.then("events-409-cursor-too-old");
