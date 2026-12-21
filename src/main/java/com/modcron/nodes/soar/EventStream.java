@@ -73,20 +73,15 @@ final class EventStream {
   static final String EVERY_TABLE = "*";
 
   /**
-   * Whether each event type polls on its own: needed only if SOAR's {@code groups=} and {@code
-   * tables=} also filter out the events of the other type.
-   */
-  static final boolean ONE_POLL_PER_TYPE = false;
-
-  /**
-   * Which poll of its service a member joins: one for all, unless a switch above splits them. The
-   * place each member keeps is the same whatever poll it is on.
+   * Which poll of its service a member joins: one for all (each filter applies only to its own
+   * event type), except a node on every table on a SOAR without {@code tables=*}. The place each
+   * member keeps is the same whatever poll it is on.
    */
   static String laneOf(String type, Set<String> entries, boolean wildcard) {
     if (!wildcard && RECORD.equals(type) && entries == null) {
       return "every-table";
     }
-    return ONE_POLL_PER_TYPE ? type : "";
+    return "";
   }
 
 
