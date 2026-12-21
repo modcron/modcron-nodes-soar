@@ -11,7 +11,7 @@ import com.modcron.node.TriggerHost;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,8 +27,9 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>The stream keeps no place of its own. Each trigger ({@link Member}) keeps its own {@link
  * Position}, saved after each hand-over; the stream polls from the position of the ready member
- * that is furthest behind ({@link #order}), asks for the union of the ready members' groups, and
- * offers every page to every ready member whose groups it covers. A member skips the events it
+ * that is furthest behind ({@link #order}), asks for the union of the ready members' event types
+ * and, per type, of their groups or tables ({@link Ask}), and offers every page to every ready
+ * member whose events it covers. A member skips the events it
  * already took (by event id), so a page polled for a member behind costs the others nothing but the
  * skip. A member that cannot take a page now (its flow is busy) steps out ({@link
  * Member#ready()} false) and keeps its saved position; when it steps back in, the stream goes back
@@ -44,6 +45,32 @@ final class EventStream {
 
   /** The event type of a group message. */
   static final String TYPE = "group.message";
+
+  /** The event type of a datatable record's change. */
+  static final String RECORD = "datatable.record";
+
+  /**
+   * Whether a node on every table polls on its own (its own long-poll for the key, of SOAR's 16):
+   * needed while SOAR cannot ask for every table and some table's view in one poll.
+   */
+  static final boolean ALL_TABLES_OWN_POLL = true;
+
+  /**
+   * Whether each event type polls on its own: needed only if SOAR's {@code groups=} and {@code
+   * tables=} also filter out the events of the other type.
+   */
+  static final boolean ONE_POLL_PER_TYPE = false;
+
+  /**
+   * Which poll of its service a member joins: one for all, unless a switch above splits them. The
+   * place each member keeps is the same whatever poll it is on.
+   */
+  static String laneOf(String type, Set<String> entries) {
+    if (ALL_TABLES_OWN_POLL && RECORD.equals(type) && entries == null) {
+      return "every-table";
+    }
+    return ONE_POLL_PER_TYPE ? type : "";
+  }
 
 
   /** How many long-polls SOAR lets one key hold open at once. */
@@ -133,13 +160,30 @@ final class EventStream {
   }
 
   /**
-   * One answer of SOAR: polled from {@code from}, for these groups (null: every group), ending at
-   * {@code cursor}.
+   * What one poll asks SOAR for: these event types, and for group messages these groups, for
+   * datatable records these tables or {@code table:view} entries (null: every one of that type).
    */
-  record Page(JsonNode from, JsonNode cursor, Set<String> groups, List<JsonNode> events) {
-    /** Whether the page asked for every group the member wants. */
-    boolean covers(Set<String> wanted) {
-      return groups == null || (wanted != null && groups.containsAll(wanted));
+  record Ask(Set<String> types, Set<String> groups, Set<String> tables) {
+    /** An ask for group messages of these groups (null: every group). */
+    static Ask groups(Set<String> groups) {
+      return new Ask(Set.of(TYPE), groups, null);
+    }
+
+    /** Whether the ask brings every event of this type and these entries (null: all). */
+    boolean covers(String type, Set<String> wanted) {
+      if (!types.contains(type)) {
+        return false;
+      }
+      Set<String> asked = TYPE.equals(type) ? groups : tables;
+      return asked == null || (wanted != null && asked.containsAll(wanted));
+    }
+  }
+
+  /** One answer of SOAR: polled from {@code from} for {@code ask}, ending at {@code cursor}. */
+  record Page(JsonNode from, JsonNode cursor, Ask ask, List<JsonNode> events) {
+    /** Whether the page brings every event the member wants. */
+    boolean covers(String type, Set<String> wanted) {
+      return ask.covers(type, wanted);
     }
   }
 
@@ -154,8 +198,14 @@ final class EventStream {
      */
     Position position();
 
-    /** The group ids it wants; null for every group. */
-    Set<String> groups();
+    /** Its event type: {@link #TYPE} or {@link #RECORD}. */
+    String type();
+
+    /**
+     * What it wants of its type: group ids, or tables and {@code table:view} entries; null for
+     * every one.
+     */
+    Set<String> entries();
 
     /** Whether it takes pages now. A member stepping out keeps its saved position. */
     boolean ready();
@@ -179,8 +229,8 @@ final class EventStream {
      */
     void gap(JsonNode oldest, JsonNode current, Boolean ahead);
 
-    /** SOAR knows none of these group ids (404): it leaves them out and says so. */
-    void unknown(Set<String> groupIds);
+    /** SOAR knows none of these entries (404): it leaves them out and says so. */
+    void unknown(Set<String> entries);
 
     /** A poll failed; the words are for its alarm and log. */
     void trouble(String words, boolean outage);
@@ -195,7 +245,8 @@ final class EventStream {
 
   /** Joins the stream of this service, starting it if it is the first member. */
   static EventStream join(SoarIntegrationService service, Member m) {
-    String key = Integration.Shared.keyOf(service);
+    String lane = laneOf(m.type(), m.entries());
+    String key = Integration.Shared.keyOf(service) + (lane.isEmpty() ? "" : " " + lane);
     EventStream s;
     Set<String> known;
     synchronized (STREAMS) {
@@ -227,11 +278,12 @@ final class EventStream {
   private final ReentrantLock lock = new ReentrantLock();
   private final Condition changed = lock.newCondition();
   private final List<Member> members = new ArrayList<>();
-  private final Set<String> dropped = new TreeSet<>();
+  /** Per event type, the entries SOAR said it does not know (404). */
+  private final Map<String, Set<String>> dropped = new HashMap<>();
   private Thread thread;
   private boolean polling;
   private Position polledFrom;
-  private Set<String> polledGroups;
+  private Ask polledAsk;
   private boolean wake;
   private int limit = startLimit;
   private int outageTries;
@@ -249,9 +301,9 @@ final class EventStream {
     try {
       members.add(m);
       Set<String> hit = new TreeSet<>();
-      if (m.groups() != null) {
-        hit.addAll(m.groups());
-        hit.retainAll(dropped);
+      if (m.entries() != null) {
+        hit.addAll(m.entries());
+        hit.retainAll(dropped.getOrDefault(m.type(), Set.of()));
       }
       if (thread == null) {
         thread = Thread.ofVirtual().name("soar-events").start(this::run);
@@ -312,8 +364,9 @@ final class EventStream {
     if (p.fresh() || polledFrom == null) {
       return !p.fresh() || polledFrom != null;
     }
-    boolean groupsOk = polledGroups == null || (m.groups() != null && polledGroups.containsAll(m.groups()));
-    return groupsOk && order(polledFrom) <= order(p);
+    return polledAsk != null
+        && polledAsk.covers(m.type(), m.entries())
+        && order(polledFrom) <= order(p);
   }
 
   /**
@@ -410,7 +463,7 @@ final class EventStream {
     TriggerHost<?> host = ready.getFirst().host();
     if (!fresh.isEmpty()) {
       // From now: SOAR answers a poll without `after` at once with its current cursor.
-      JsonNode answer = call(host, ready, null, null, 0);
+      JsonNode answer = call(host, ready, null, askFor(ready), 0);
       if (answer == null) {
         return;
       }
@@ -436,29 +489,17 @@ final class EventStream {
     Member base = lowest.get(next % lowest.size());
     lastBase = base;
     Position from = base.position();
-    Set<String> groups = new LinkedHashSet<>();
-    boolean all = false;
-    for (Member m : ready) {
-      if (m.groups() == null) {
-        all = true;
-      } else {
-        groups.addAll(m.groups());
-      }
-    }
-    Set<String> asked = all ? null : new TreeSet<>(groups);
-    if (asked != null) {
-      asked.removeAll(dropped);
-      if (asked.isEmpty()) {
-        // Every group asked for is unknown to SOAR: nothing to poll for until that changes.
-        idle(REFUSED_WAIT);
-        return;
-      }
+    Ask asked = askFor(ready);
+    if (asked == null) {
+      // Everything asked for is unknown to SOAR: nothing to poll for until that changes.
+      idle(REFUSED_WAIT);
+      return;
     }
     lock.lock();
     try {
       polling = true;
       polledFrom = from;
-      polledGroups = asked;
+      polledAsk = asked;
     } finally {
       lock.unlock();
     }
@@ -470,7 +511,7 @@ final class EventStream {
       try {
         polling = false;
         polledFrom = null;
-        polledGroups = null;
+        polledAsk = null;
       } finally {
         lock.unlock();
       }
@@ -484,10 +525,50 @@ final class EventStream {
     }
     Page page = new Page(from.after(), answer.path("cursor"), asked, List.copyOf(events));
     for (Member m : ready) {
-      if (m.ready() && page.covers(m.groups())) {
+      if (m.ready() && page.covers(m.type(), m.entries())) {
         m.offer(page);
       }
     }
+  }
+
+  /**
+   * The union of what these members want: their types, and per type their entries (null when one
+   * wants every one) less what SOAR said it does not know. Null when nothing is left to ask for.
+   */
+  private Ask askFor(List<Member> ready) {
+    Set<String> types = new TreeSet<>();
+    Map<String, Set<String>> per = new HashMap<>();
+    Set<String> every = new HashSet<>();
+    for (Member m : ready) {
+      types.add(m.type());
+      if (m.entries() == null) {
+        every.add(m.type());
+      } else {
+        per.computeIfAbsent(m.type(), t -> new TreeSet<>()).addAll(m.entries());
+      }
+    }
+    Map<String, Set<String>> asked = new HashMap<>();
+    lock.lock();
+    try {
+      for (String t : List.copyOf(types)) {
+        if (every.contains(t)) {
+          continue;
+        }
+        Set<String> e = new TreeSet<>(per.getOrDefault(t, Set.of()));
+        e.removeAll(dropped.getOrDefault(t, Set.of()));
+        if (e.isEmpty()) {
+          types.remove(t);
+        } else {
+          asked.put(t, e);
+        }
+      }
+    } finally {
+      lock.unlock();
+    }
+    if (types.isEmpty()) {
+      return null;
+    }
+    return new Ask(Set.copyOf(types), asked.get(TYPE), asked.get(RECORD));
   }
 
   /**
@@ -495,14 +576,21 @@ final class EventStream {
    * the wait before the next try waited).
    */
   private JsonNode call(
-      TriggerHost<?> host, List<Member> ready, JsonNode after, Set<String> groups, int wait) {
-    KitRequest get = KitRequest.get("/events").query("types", TYPE);
+      TriggerHost<?> host, List<Member> ready, JsonNode after, Ask ask, int wait) {
+    if (ask == null) {
+      idle(REFUSED_WAIT);
+      return null;
+    }
+    KitRequest get = KitRequest.get("/events").query("types", String.join(",", new TreeSet<>(ask.types())));
     if (after != null) {
       get = get.query("after", after.isString() ? after.asString() : after.toString());
       get = get.query("wait", Integer.toString(wait)).query("limit", Integer.toString(limit));
     }
-    if (groups != null) {
-      get = get.query("groups", String.join(",", groups));
+    if (ask.types().contains(TYPE) && ask.groups() != null) {
+      get = get.query("groups", String.join(",", ask.groups()));
+    }
+    if (ask.types().contains(RECORD) && ask.tables() != null) {
+      get = get.query("tables", String.join(",", ask.tables()));
     }
     Duration timeout = Duration.ofSeconds(wait).plus(ANSWER_GRACE);
     String secret = service.key().strip();
@@ -522,7 +610,7 @@ final class EventStream {
       if (f.kind() == CallFailed.Kind.STOPPED || Thread.currentThread().isInterrupted()) {
         throw new Stopping();
       }
-      handle(f, ready, after, groups);
+      handle(f, ready, after, ask);
       return null;
     } catch (NodeError e) {
       String words = Why.of(e).replace(secret, "*****");
@@ -541,7 +629,7 @@ final class EventStream {
     }
   }
 
-  private void handle(CallFailed f, List<Member> ready, JsonNode after, Set<String> groups) {
+  private void handle(CallFailed f, List<Member> ready, JsonNode after, Ask ask) {
     int status = f.status();
     JsonNode body = null;
     try {
@@ -569,12 +657,22 @@ final class EventStream {
       }
       lock.lock();
       try {
-        dropped.addAll(unknown);
+        // Each unknown entry is left out of the type that asked for it.
+        if (ask.groups() != null) {
+          Set<String> g = new TreeSet<>(unknown);
+          g.retainAll(ask.groups());
+          dropped.computeIfAbsent(TYPE, t -> new TreeSet<>()).addAll(g);
+        }
+        if (ask.tables() != null) {
+          Set<String> t = new TreeSet<>(unknown);
+          t.retainAll(ask.tables());
+          dropped.computeIfAbsent(RECORD, x -> new TreeSet<>()).addAll(t);
+        }
       } finally {
         lock.unlock();
       }
       for (Member m : ready) {
-        Set<String> mine = m.groups();
+        Set<String> mine = m.entries();
         if (mine != null) {
           Set<String> hit = new TreeSet<>(mine);
           hit.retainAll(unknown);

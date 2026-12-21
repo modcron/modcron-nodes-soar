@@ -390,14 +390,18 @@ class SoarGroupInTest {
   @Test
   void aPageIsOfferedOnlyToTheNodesWhoseGroupsItAskedFor() {
     var f = Json.MAPPER.getNodeFactory();
-    var all = new EventStream.Page(f.numberNode(1), f.numberNode(2), null, List.of());
-    var some = new EventStream.Page(f.numberNode(1), f.numberNode(2), java.util.Set.of("g-1", "g-2"), List.of());
-    assertThat(all.covers(null)).isTrue();
-    assertThat(all.covers(java.util.Set.of("g-7"))).isTrue();
-    assertThat(some.covers(java.util.Set.of("g-1"))).isTrue();
-    assertThat(some.covers(java.util.Set.of("g-1", "g-2"))).isTrue();
-    assertThat(some.covers(java.util.Set.of("g-1", "g-3"))).isFalse();
-    assertThat(some.covers(null)).isFalse(); // a node on every group needs a page for every group
+    var all = new EventStream.Page(f.numberNode(1), f.numberNode(2), EventStream.Ask.groups(null), List.of());
+    var some =
+        new EventStream.Page(
+            f.numberNode(1), f.numberNode(2), EventStream.Ask.groups(java.util.Set.of("g-1", "g-2")), List.of());
+    String g = EventStream.TYPE;
+    assertThat(all.covers(g, null)).isTrue();
+    assertThat(all.covers(g, java.util.Set.of("g-7"))).isTrue();
+    assertThat(some.covers(g, java.util.Set.of("g-1"))).isTrue();
+    assertThat(some.covers(g, java.util.Set.of("g-1", "g-2"))).isTrue();
+    assertThat(some.covers(g, java.util.Set.of("g-1", "g-3"))).isFalse();
+    assertThat(some.covers(g, null)).isFalse(); // a node on every group needs a page for every group
+    assertThat(all.covers(EventStream.RECORD, null)).isFalse(); // records were not asked for
   }
 
   static void keptIds(TestHost<SoarGroupIn.Config> h, String json) {

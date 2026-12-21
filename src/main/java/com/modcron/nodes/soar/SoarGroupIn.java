@@ -873,7 +873,12 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     }
 
     @Override
-    public synchronized Set<String> groups() {
+    public String type() {
+      return EventStream.TYPE;
+    }
+
+    @Override
+    public synchronized Set<String> entries() {
       return groups == null ? null : Set.copyOf(groups);
     }
 
