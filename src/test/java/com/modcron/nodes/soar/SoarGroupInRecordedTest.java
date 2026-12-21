@@ -316,7 +316,7 @@ class SoarGroupInRecordedTest {
     awaitScript();
     assertThat(r.host().alarms)
         .contains(
-            "SOAR has switched off 'events.group-messages' for this integration: turn it on in SOAR"
+            "SOAR has switched off 'Group messages (events)' for this integration: turn it on in SOAR"
                 + " → Settings → Modcron");
   }
 
@@ -354,7 +354,7 @@ class SoarGroupInRecordedTest {
     SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
     assertThat(r.host().alarm)
         .isEqualTo(
-            "SOAR has switched off 'events.group-messages' for this integration: turn it on in SOAR"
+            "SOAR has switched off 'Group messages (events)' for this integration: turn it on in SOAR"
                 + " → Settings → Modcron");
   }
 

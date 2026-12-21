@@ -131,9 +131,16 @@ final class Capabilities {
     return null;
   }
 
+  /**
+   * Titles of capabilities a later SOAR adds, as SOAR shows them in Settings → Modcron; not in
+   * {@link #KNOWN}, which is SOAR 1.1.0's list.
+   */
+  static final java.util.Map<String, String> LATER_TITLES =
+      java.util.Map.of("events.group-messages", "Group messages (events)");
+
   /** The title of a capability, or its id when it is not one known here. */
   static String title(String id) {
     Capability c = of(id);
-    return c == null ? id : c.title();
+    return c != null ? c.title() : LATER_TITLES.getOrDefault(id, id);
   }
 }

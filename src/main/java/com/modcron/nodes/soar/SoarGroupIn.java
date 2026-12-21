@@ -39,9 +39,15 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "message-down",
     description =
         "Sends one message into the flow for each message posted in the chosen SOAR groups (chat,"
-            + " announce and log groups; never direct messages), or in every group, read from"
-            + " SOAR's event stream through its integration API (service type soar-integration,"
-            + " SOAR 1.4.13 or later, capability events.group-messages). The payload is {group,"
+            + " announce and log groups; never direct messages), or in every group. To use it:"
+            + " (1) SOAR 1.4.13 or later; (2) the SOAR integration service you already use for"
+            + " SOAR Group and SOAR Bot (integration), with no new sign-in; (3) in SOAR → Settings"
+            + " → Modcron, switch on Group messages (events) for this integration; (4) choose the"
+            + " groups, or none for every group; (5) deploy: the first deploy starts from now, so"
+            + " messages posted before it are not sent. When the node starts, its alarm says in"
+            + " words what is off: a SOAR older than 1.4.13, Group messages (events) switched off,"
+            + " or a group SOAR does not know. It reads SOAR's event stream through the integration"
+            + " API (capability events.group-messages). The payload is {group,"
             + " groupId, sender, senderKind, text, attachments, messageId, seq, replyTo, sentAt,"
             + " eventId, viaIntegration} and the tag is group. Attachments come by reference:"
             + " {name, mimeType, size, fileId, url}; SOAR Action's instance.file downloads one by"

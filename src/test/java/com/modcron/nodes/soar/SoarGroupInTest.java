@@ -392,14 +392,14 @@ class SoarGroupInTest {
     Integration.Shared.forget();
     Running off = start(host(config(List.of())));
     await(() -> off.host().alarm != null && off.host().alarm.contains("switched off"), "the alarm");
-    assertThat(off.host().alarm).contains("events.group-messages");
+    assertThat(off.host().alarm).contains("Group messages (events)");
   }
 
   @Test
   void theCapabilitySwitchedOffIsNamed() {
     soar.capabilityOn = false;
     Running r = start(host(config(List.of())));
-    await(() -> r.host().alarm != null && r.host().alarm.contains("events.group-messages"), "the alarm");
+    await(() -> r.host().alarm != null && r.host().alarm.contains("Group messages (events)"), "the alarm");
   }
 
   @Test
