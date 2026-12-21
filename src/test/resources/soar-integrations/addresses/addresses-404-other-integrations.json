@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "PATCH",
+    "path": "/api/integrations/v1/addresses/ticket-intake",
+    "headers": {
+      "Authorization": "Bearer mck_… (relay)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "active": false
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "no address 'ticket-intake'"
+    }
+  }
+}

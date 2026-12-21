@@ -1,0 +1,27 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/helper-bot/messages",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "sender": "ticket-intake",
+      "text": "Ticket T-1042 opened: printer floor 2, toner."
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "messageId": "m8",
+      "seq": 8,
+      "botState": "running",
+      "botBusy": null
+    }
+  }
+}

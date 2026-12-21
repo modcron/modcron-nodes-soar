@@ -62,6 +62,55 @@ final class FakeEvents implements AutoCloseable {
   /** When set, the next answers repeat the last event already sent (at-least-once). */
   volatile boolean repeatLast;
 
+  /** The integration's addresses: name → {name, description, active, createdBy}. */
+  final Map<String, ObjectNode> addresses = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** Names SOAR will not give this integration (a human's, another integration's address). */
+  final Set<String> taken = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** Whether events.bot-outbound and addresses.manage are on, and whether this SOAR knows them. */
+  volatile boolean outboundOn = true;
+
+  volatile boolean manageOn = true;
+
+  volatile boolean knowsAddresses = true;
+
+  /** Every /addresses request, as "METHOD path body". */
+  final List<String> addressCalls = new CopyOnWriteArrayList<>();
+
+  /** An address registered by a SOAR admin for this integration. */
+  void adminAddress(String name, boolean active) {
+    ObjectNode a = Json.MAPPER.createObjectNode();
+    a.put("name", name);
+    a.putNull("description");
+    a.put("active", active);
+    a.put("createdBy", "anna");
+    addresses.put(name, a);
+  }
+
+  /** A bot sends a message to an address: a bot.outbound event; its id. */
+  long botSend(String address, String bot, String text) {
+    lock.lock();
+    try {
+      current += 3;
+      ObjectNode e = Json.MAPPER.createObjectNode();
+      e.put("id", current);
+      e.put("type", "bot.outbound");
+      e.put("at", "2026-12-21T10:00:00Z");
+      e.put("name", address);
+      e.put("bot", bot);
+      e.put("messageId", "m-" + current);
+      e.put("seq", ++seq);
+      e.put("text", text);
+      e.putArray("attachments");
+      events.add(e);
+      more.signalAll();
+      return current;
+    } finally {
+      lock.unlock();
+    }
+  }
+
   FakeEvents() throws IOException {
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -209,7 +258,13 @@ final class FakeEvents implements AutoCloseable {
           send(ex, 200, o.toString());
         }
         case API + "/events" -> events(ex, q);
-        default -> send(ex, 404, "{\"ok\":false,\"error\":\"no route\"}");
+        default -> {
+          if (path.equals(API + "/addresses") || path.startsWith(API + "/addresses/")) {
+            addressCall(ex, path.substring((API + "/addresses").length()));
+          } else {
+            send(ex, 404, "{\"ok\":false,\"error\":\"no route\"}");
+          }
+        }
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -217,6 +272,77 @@ final class FakeEvents implements AutoCloseable {
       ex.close();
     }
   }
+
+  private static final String MANAGE_OFF =
+      "{\"ok\":false,\"error\":\"the capability 'addresses.manage' is disabled for this"
+          + " integration (an admin can enable it in Settings → Modcron)\",\"capability\":\"addresses.manage\"}";
+
+  /** /addresses as SOAR 1.4.14 answers it (own addresses only). */
+  private void addressCall(HttpExchange ex, String rest) throws IOException {
+    String method = ex.getRequestMethod();
+    String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+    addressCalls.add(method + " /addresses" + rest + (body.isEmpty() ? "" : " " + body));
+    if (!manageOn && !(method.equals("GET") && outboundOn && readUnderEvents)) {
+      send(ex, 403, MANAGE_OFF);
+      return;
+    }
+    if (method.equals("GET") && rest.isEmpty()) {
+      ObjectNode o = Json.MAPPER.createObjectNode();
+      o.put("ok", true);
+      ArrayNode a = o.putArray("addresses");
+      addresses.values().forEach(a::add);
+      send(ex, 200, o.toString());
+      return;
+    }
+    if (method.equals("POST") && rest.isEmpty()) {
+      JsonNode b = Json.MAPPER.readTree(body);
+      String name = b.path("name").asString("");
+      if (taken.contains(name)) {
+        send(ex, 409, "{\"ok\":false,\"error\":\"the name '" + name + "' is already taken (names are never reused)\"}");
+        return;
+      }
+      ObjectNode a = addresses.get(name);
+      int status = a == null ? 201 : 200;
+      if (a == null) {
+        a = Json.MAPPER.createObjectNode();
+        a.put("name", name);
+        a.set("description", b.path("description").isString() ? b.get("description") : Json.MAPPER.nullNode());
+        a.put("createdBy", "integration:modcron");
+        addresses.put(name, a);
+      }
+      a.put("active", true);
+      send(ex, status, Json.MAPPER.createObjectNode().put("ok", true).set("address", a).toString());
+      return;
+    }
+    if (method.equals("PATCH")) {
+      ObjectNode a = addresses.get(rest.substring(1));
+      if (a == null) {
+        send(ex, 404, "{\"ok\":false,\"error\":\"no address\"}");
+        return;
+      }
+      JsonNode b = Json.MAPPER.readTree(body);
+      if (b.has("description")) {
+        a.set("description", b.get("description"));
+      }
+      if (b.has("active")) {
+        a.put("active", b.path("active").asBoolean());
+      }
+      send(ex, 200, Json.MAPPER.createObjectNode().put("ok", true).set("address", a).toString());
+      return;
+    }
+    if (method.equals("DELETE")) {
+      ObjectNode a = addresses.get(rest.substring(1));
+      if (a != null) {
+        a.put("active", false);
+      }
+      send(ex, 200, "{\"ok\":true}");
+      return;
+    }
+    send(ex, 400, "{\"ok\":false,\"error\":\"bad request\"}");
+  }
+
+  /** Whether GET /addresses is also allowed under events.bot-outbound (SOAR 1.4.15). */
+  volatile boolean readUnderEvents;
 
   private String capabilities() {
     ObjectNode o = Json.MAPPER.createObjectNode();
@@ -227,10 +353,25 @@ final class FakeEvents implements AutoCloseable {
     if (capabilityOn && knowsEvents) {
       a.addObject().put("id", "events.group-messages");
     }
+    if (knowsAddresses && outboundOn) {
+      ObjectNode c = a.addObject().put("id", "events.bot-outbound");
+      if (readUnderEvents) {
+        c.putArray("endpoints").addObject().put("method", "GET").put("path", "/addresses");
+      }
+    }
+    if (knowsAddresses && manageOn) {
+      a.addObject().put("id", "addresses.manage");
+    }
     if (saysDisabled) {
       ArrayNode d = o.putArray("disabled");
       if (!capabilityOn && knowsEvents) {
         d.add("events.group-messages");
+      }
+      if (knowsAddresses && !outboundOn) {
+        d.add("events.bot-outbound");
+      }
+      if (knowsAddresses && !manageOn) {
+        d.add("addresses.manage");
       }
     }
     return o.toString();
@@ -246,7 +387,37 @@ final class FakeEvents implements AutoCloseable {
         send(ex, 429, "{\"ok\":false,\"error\":\"too many open event polls\",\"limit\":16}");
         return;
       }
-      if (!capabilityOn) {
+      Set<String> types =
+          q.containsKey("types") ? new TreeSet<>(List.of(q.get("types").split(","))) : null;
+      if (!outboundOn && types != null && types.contains("bot.outbound")) {
+        send(
+            ex,
+            403,
+            "{\"ok\":false,\"error\":\"the capability 'events.bot-outbound' is disabled for this"
+                + " integration (an admin can enable it in Settings → Modcron)\","
+                + "\"capability\":\"events.bot-outbound\"}");
+        return;
+      }
+      Set<String> names = null;
+      if (q.containsKey("names")) {
+        names = new TreeSet<>(List.of(q.get("names").split(",")));
+        List<String> unknown = new ArrayList<>();
+        for (String n : names) {
+          if (!addresses.containsKey(n)) {
+            unknown.add(n);
+          }
+        }
+        if (!unknown.isEmpty()) {
+          ObjectNode o = Json.MAPPER.createObjectNode();
+          o.put("ok", false);
+          o.put("error", "no address '" + unknown.getFirst() + "'");
+          ArrayNode u = o.putArray("unknown");
+          unknown.forEach(u::add);
+          send(ex, 404, o.toString());
+          return;
+        }
+      }
+      if (!capabilityOn && (types == null || types.contains("group.message"))) {
         send(
             ex,
             403,
@@ -318,8 +489,14 @@ final class FakeEvents implements AutoCloseable {
             from = after - 3; // the last event sent comes again
           }
           for (ObjectNode e : events) {
+            String type = e.path("type").asString();
+            boolean group = type.equals("group.message");
             if (e.path("id").asLong() > from
-                && (wanted == null || wanted.contains(e.path("groupId").asString()))) {
+                && (types == null || types.contains(type))
+                && (!group || wanted == null || wanted.contains(e.path("groupId").asString()))
+                && (group
+                    || names == null
+                    || names.contains(e.path("name").asString()))) {
               out.add(e);
               if (out.size() == limit) {
                 break;

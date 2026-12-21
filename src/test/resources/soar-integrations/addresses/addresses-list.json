@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/addresses",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "addresses": [
+        {
+          "name": "ticket-intake",
+          "description": "Opens a ticket in the helpdesk for each message",
+          "active": true,
+          "createdBy": "integration:modcron",
+          "createdAt": "2026-12-21T00:35:57.026Z",
+          "deactivatedAt": null
+        },
+        {
+          "name": "ops-pager-test",
+          "description": null,
+          "active": true,
+          "createdBy": "integration:modcron",
+          "createdAt": "2026-12-21T00:35:57.045Z",
+          "deactivatedAt": null
+        }
+      ]
+    }
+  }
+}

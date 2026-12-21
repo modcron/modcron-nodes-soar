@@ -1,0 +1,32 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=0&wait=30",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 1,
+      "events": [
+        {
+          "id": 1,
+          "type": "bot.outbound",
+          "at": "2026-12-21T00:35:57.057Z",
+          "name": "ticket-intake",
+          "bot": "helper-bot",
+          "messageId": "m1",
+          "seq": 1,
+          "text": "Please open a ticket: the printer on floor 2 is out of toner.",
+          "attachments": []
+        }
+      ]
+    }
+  }
+}

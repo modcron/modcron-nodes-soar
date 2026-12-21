@@ -90,8 +90,11 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     clock = java.time.Clock.fixed(clock.instant().plus(by), java.time.ZoneOffset.UTC);
   }
 
+  /** The node and flow this host runs. */
+  volatile NodeInfo info = new NodeInfo("n1", "Test node", "test", "f1", "Flow", "ns1", "Namespace");
+
   public NodeInfo node() {
-    return new NodeInfo("n1", "Test node", "test", "f1", "Flow", "ns1", "Namespace");
+    return info;
   }
 
   public Logger log() {

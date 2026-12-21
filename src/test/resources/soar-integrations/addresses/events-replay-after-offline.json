@@ -1,0 +1,32 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=7&wait=0",
+    "headers": {
+      "Authorization": "Bearer mck_… (pager)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 8,
+      "events": [
+        {
+          "id": 8,
+          "type": "bot.outbound",
+          "at": "2026-12-21T00:35:57.198Z",
+          "name": "on-call",
+          "bot": "helper-bot",
+          "messageId": "m9",
+          "seq": 9,
+          "text": "Disk on host-a is 95% full.",
+          "attachments": []
+        }
+      ]
+    }
+  }
+}

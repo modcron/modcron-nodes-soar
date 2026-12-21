@@ -49,6 +49,12 @@ final class EventStream {
   /** The event type of a datatable record's change. */
   static final String RECORD = "datatable.record";
 
+  /** The event type of a message a bot sent to one of the integration's addresses. */
+  static final String OUTBOUND = "bot.outbound";
+
+  /** The capability SOAR's events for messages to the integration's addresses need. */
+  static final String OUTBOUND_CAPABILITY = "events.bot-outbound";
+
   /** The feature SOAR lists on {@code events.datatables} when its {@code tables=} takes {@code *}. */
   static final String TABLES_WILDCARD = "tables-wildcard";
 
@@ -184,12 +190,28 @@ final class EventStream {
 
   /**
    * What one poll asks SOAR for: these event types, and for group messages these groups, for
-   * datatable records these tables or {@code table:view} entries (null: every one of that type).
+   * datatable records these tables or {@code table:view} entries, for messages to the
+   * integration's addresses these addresses (null: every one of that type).
    */
-  record Ask(Set<String> types, Set<String> groups, Set<String> tables) {
+  record Ask(Set<String> types, Set<String> groups, Set<String> tables, Set<String> names) {
+    /** An ask without messages to addresses. */
+    Ask(Set<String> types, Set<String> groups, Set<String> tables) {
+      this(types, groups, tables, null);
+    }
+
     /** An ask for group messages of these groups (null: every group). */
     static Ask groups(Set<String> groups) {
       return new Ask(Set.of(TYPE), groups, null);
+    }
+
+    /** What it asks for of one type: groups, tables or addresses (null: every one). */
+    Set<String> of(String type) {
+      return switch (type) {
+        case TYPE -> groups;
+        case RECORD -> tables;
+        case OUTBOUND -> names;
+        default -> null;
+      };
     }
 
     /** Whether the ask brings every event of this type and these entries (null: all). */
@@ -197,7 +219,7 @@ final class EventStream {
       if (!types.contains(type)) {
         return false;
       }
-      Set<String> asked = TYPE.equals(type) ? groups : tables;
+      Set<String> asked = of(type);
       return asked == null
           || (RECORD.equals(type) && asked.contains(EVERY_TABLE))
           || (wanted != null && asked.containsAll(wanted));
@@ -223,12 +245,12 @@ final class EventStream {
      */
     Position position();
 
-    /** Its event type: {@link #TYPE} or {@link #RECORD}. */
+    /** Its event type: {@link #TYPE}, {@link #RECORD} or {@link #OUTBOUND}. */
     String type();
 
     /**
-     * What it wants of its type: group ids, or tables and {@code table:view} entries; null for
-     * every one.
+     * What it wants of its type: group ids, tables and {@code table:view} entries, or addresses;
+     * null for every one.
      */
     Set<String> entries();
 
@@ -576,7 +598,14 @@ final class EventStream {
     lock.lock();
     try {
       for (String t : List.copyOf(types)) {
-        if (every.contains(t)) {
+        if (every.contains(t) && OUTBOUND.equals(t)) {
+          // Never every address: SOAR counts an address as read only while a poll names it, so
+          // the poll names exactly the addresses of the running nodes.
+          if (!per.containsKey(t)) {
+            types.remove(t);
+            continue;
+          }
+        } else if (every.contains(t)) {
           // A node on every table beside nodes on tables or views (on its own poll unless this
           // SOAR takes tables=*): every table, plus the others' entries for their view matching.
           if (RECORD.equals(t) && per.containsKey(t)) {
@@ -603,7 +632,7 @@ final class EventStream {
     if (types.isEmpty()) {
       return null;
     }
-    return new Ask(Set.copyOf(types), asked.get(TYPE), asked.get(RECORD));
+    return new Ask(Set.copyOf(types), asked.get(TYPE), asked.get(RECORD), asked.get(OUTBOUND));
   }
 
   /**
@@ -626,6 +655,9 @@ final class EventStream {
     }
     if (ask.types().contains(RECORD) && ask.tables() != null) {
       get = get.query("tables", String.join(",", ask.tables()));
+    }
+    if (ask.types().contains(OUTBOUND) && ask.names() != null) {
+      get = get.query("names", String.join(",", ask.names()));
     }
     Duration timeout = Duration.ofSeconds(wait).plus(ANSWER_GRACE);
     String secret = service.key().strip();
@@ -690,19 +722,11 @@ final class EventStream {
       for (JsonNode u : body.path("unknown")) {
         unknown.add(u.asString(""));
       }
+      Map<String, Set<String>> perType = unknownPerType(ask, unknown, body.path("error").asString(""));
       lock.lock();
       try {
         // Each unknown entry is left out of the type that asked for it.
-        if (ask.groups() != null) {
-          Set<String> g = new TreeSet<>(unknown);
-          g.retainAll(ask.groups());
-          dropped.computeIfAbsent(TYPE, t -> new TreeSet<>()).addAll(g);
-        }
-        if (ask.tables() != null) {
-          Set<String> t = new TreeSet<>(unknown);
-          t.retainAll(ask.tables());
-          dropped.computeIfAbsent(RECORD, x -> new TreeSet<>()).addAll(t);
-        }
+        perType.forEach((t, u) -> dropped.computeIfAbsent(t, x -> new TreeSet<>()).addAll(u));
       } finally {
         lock.unlock();
       }
@@ -710,7 +734,7 @@ final class EventStream {
         Set<String> mine = m.entries();
         if (mine != null) {
           Set<String> hit = new TreeSet<>(mine);
-          hit.retainAll(unknown);
+          hit.retainAll(perType.getOrDefault(m.type(), Set.of()));
           if (!hit.isEmpty()) {
             m.unknown(hit);
           }
@@ -765,9 +789,46 @@ final class EventStream {
     }
   }
 
+  /**
+   * Which type each entry of a 404 belongs to: the type whose entries asked for it. An entry
+   * asked for by more than one type (a table and an address of the same name) goes to the type
+   * SOAR's words name ("no address", "no table" or "no view", "no group"), or to every one of them
+   * when the words name none.
+   */
+  static Map<String, Set<String>> unknownPerType(Ask ask, Set<String> unknown, String error) {
+    String said = error == null ? "" : error.strip().toLowerCase(java.util.Locale.ROOT);
+    String named =
+        said.startsWith("no address")
+            ? OUTBOUND
+            : said.startsWith("no table") || said.startsWith("no view")
+                ? RECORD
+                : said.startsWith("no group") ? TYPE : null;
+    Map<String, Set<String>> per = new HashMap<>();
+    for (String u : unknown) {
+      List<String> askers = new ArrayList<>();
+      for (String t : List.of(TYPE, RECORD, OUTBOUND)) {
+        Set<String> asked = ask.types().contains(t) ? ask.of(t) : null;
+        if (asked != null && asked.contains(u)) {
+          askers.add(t);
+        }
+      }
+      if (askers.size() > 1 && named != null && askers.contains(named)) {
+        askers = List.of(named);
+      }
+      for (String t : askers) {
+        per.computeIfAbsent(t, x -> new TreeSet<>()).add(u);
+      }
+    }
+    return per;
+  }
+
+  private static Duration waitOf(Duration d) {
+    return testWait != null ? testWait : d;
+  }
+
   /** Waits before the next try; a change of members ends it early. */
   private void idle(Duration d) {
-    Duration w = testWait != null ? testWait : d;
+    Duration w = waitOf(d);
     lock.lock();
     try {
       wake = false;

@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/triage-bot/messages",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "sender": "ticket-intake",
+      "text": "refused: triage-bot only takes humans"
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "'triage-bot' only accepts messages from: humans. Your message was not sent (this is set by humans in the bot's settings; ask a human to change it)."
+    }
+  }
+}

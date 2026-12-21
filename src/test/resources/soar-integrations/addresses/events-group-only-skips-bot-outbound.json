@@ -1,0 +1,51 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=4&wait=0&types=group.message",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 7,
+      "events": [
+        {
+          "id": 5,
+          "type": "group.message",
+          "at": "2026-12-21T00:35:57.128Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m5",
+          "seq": 5,
+          "sender": "anna",
+          "senderKind": "human",
+          "text": "Anyone seen the new printer?",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        },
+        {
+          "id": 7,
+          "type": "group.message",
+          "at": "2026-12-21T00:35:57.143Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m7",
+          "seq": 7,
+          "sender": "anna",
+          "senderKind": "human",
+          "text": "Thanks!",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=1&wait=30&types=bot.outbound",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 2,
+      "events": [
+        {
+          "id": 2,
+          "type": "bot.outbound",
+          "at": "2026-12-21T00:35:57.089Z",
+          "name": "ticket-intake",
+          "bot": "helper-bot",
+          "messageId": "m2",
+          "seq": 2,
+          "text": "Here is the printer's log.",
+          "attachments": [
+            {
+              "name": "printer-log.txt",
+              "mimeType": "text/plain",
+              "size": 34,
+              "url": "https://soar.example/api/integrations/v1/files/f1"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

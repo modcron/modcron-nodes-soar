@@ -1,0 +1,31 @@
+{
+  "request": {
+    "method": "PATCH",
+    "path": "/api/integrations/v1/addresses/ops-pager-test",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "active": true,
+      "description": "Test pages (back on)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "address": {
+        "name": "ops-pager-test",
+        "description": "Test pages (back on)",
+        "active": true,
+        "createdBy": "integration:modcron",
+        "createdAt": "2026-12-21T00:35:57.045Z",
+        "deactivatedAt": null
+      }
+    }
+  }
+}

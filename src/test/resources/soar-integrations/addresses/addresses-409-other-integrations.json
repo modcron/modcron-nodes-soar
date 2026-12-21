@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/addresses",
+    "headers": {
+      "Authorization": "Bearer mck_… (relay)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "name": "ticket-intake"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "the name 'ticket-intake' is already taken (names are never reused)"
+    }
+  }
+}

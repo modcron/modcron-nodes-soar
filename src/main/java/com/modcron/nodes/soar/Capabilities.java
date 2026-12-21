@@ -141,7 +141,9 @@ final class Capabilities {
           "events.datatables", "Datatable changes (events)",
           "datatable.read", "Read datatables",
           "datatable.write", "Write datatable records",
-          "datatable.delete", "Delete datatable records");
+          "datatable.delete", "Delete datatable records",
+          "events.bot-outbound", "Messages to its addresses (events)",
+          "addresses.manage", "Manage its addresses");
 
   /** The title of a capability, or its id when it is not one known here. */
   static String title(String id) {

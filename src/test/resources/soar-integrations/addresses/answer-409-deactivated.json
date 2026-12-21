@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/triage-bot/messages",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "sender": "ops-pager-test",
+      "text": "x"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "address 'ops-pager-test' is deactivated: switch it on again (PATCH /addresses/ops-pager-test) to answer under it"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "DELETE",
+    "path": "/api/integrations/v1/addresses/ops-pager-test",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "address": {
+        "name": "ops-pager-test",
+        "description": null,
+        "active": false,
+        "createdBy": "integration:modcron",
+        "createdAt": "2026-12-21T00:35:57.045Z",
+        "deactivatedAt": "2026-12-21T00:35:57.209Z"
+      }
+    }
+  }
+}

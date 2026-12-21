@@ -204,6 +204,22 @@ abstract class EventReader implements EventStream.Member {
   /** Called once at start with the node's context, before it reads anything. */
   protected void started(Context ctx) {}
 
+  /** The first SOAR with this node's events, for a SOAR that does not say which it has. */
+  protected String firstVersion() {
+    return FIRST_VERSION;
+  }
+
+  /**
+   * Called on the node's thread after the start check, before it joins the stream: false when the
+   * node must not run (it has raised its alarm). May call SOAR.
+   */
+  protected boolean admit() throws InterruptedException {
+    return true;
+  }
+
+  /** Called once when the node stops, after it left the stream. */
+  protected void left() {}
+
   /** What it wants, as {@link #resolve} found it: null for every one. */
   protected final synchronized Set<String> wantedEntries() {
     return entries;
@@ -293,6 +309,7 @@ abstract class EventReader implements EventStream.Member {
         // kept as it was: at least once across this stop
       }
     }
+    left();
   }
 
   /** True from just before an emit until its place is saved. */
@@ -300,7 +317,7 @@ abstract class EventReader implements EventStream.Member {
 
   private void run() {
     try {
-      if (!check()) {
+      if (!check() || stopped || !admit()) {
         return;
       }
       while (!stopped && !resolve()) {
@@ -388,10 +405,18 @@ abstract class EventReader implements EventStream.Member {
       boolean tooOld =
           caps.path("disabled").isArray()
               ? !listed && !switchedOff
-              : !listed && older(version, FIRST_VERSION);
+              : !listed && older(version, firstVersion());
       if (tooOld) {
         String words =
-            "This SOAR (" + version + ") has no events: it needs " + FIRST_VERSION + " or later";
+            FIRST_VERSION.equals(firstVersion())
+                ? "This SOAR (" + version + ") has no events: it needs " + FIRST_VERSION + " or later"
+                : "This SOAR ("
+                    + version
+                    + ") has no '"
+                    + Capabilities.title(capability())
+                    + "': it needs "
+                    + firstVersion()
+                    + " or later";
         host.log().warn(words);
         host.alarm(words);
         return false;

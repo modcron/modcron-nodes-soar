@@ -1,0 +1,31 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/addresses",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "name": "ticket-intake",
+      "description": "Opens a ticket in the helpdesk for each message"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "address": {
+        "name": "ticket-intake",
+        "description": "Opens a ticket in the helpdesk for each message",
+        "active": true,
+        "createdBy": "integration:modcron",
+        "createdAt": "2026-12-21T00:35:57.026Z",
+        "deactivatedAt": null
+      }
+    }
+  }
+}

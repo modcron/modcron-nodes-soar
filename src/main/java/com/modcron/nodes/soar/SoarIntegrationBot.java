@@ -98,8 +98,19 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
                       + " typed as SOAR shows it. May use {{path}}.",
               templates = true)
           String bot,
-      @Field(label = "Sender", required = true, help = Integration.SENDER_HELP, templates = true)
+      @Field(label = "Sender", help = Integration.SENDER_HELP, templates = true)
           String sender,
+      @Field(
+              label = "Answer as",
+              help =
+                  "Optional: one of this integration's addresses in SOAR (such as one a SOAR Bot"
+                      + " In (integration) node registered, {{payload.address}} in a flow it"
+                      + " starts). Set, the message is sent under the address, in the bot's"
+                      + " conversation with it, and Sender is not used. The address must be this"
+                      + " integration's and active, else nothing is sent and the error says why."
+                      + " Empty: sent as the Sender. May use {{path}}.",
+              templates = true)
+          String answerAs,
       @Field(
               label = "Text",
               kind = FieldKind.MULTILINE,
@@ -181,7 +192,8 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
     String bot = Support.required(c.bot(), in, "bot");
-    String sender = Support.text(c.sender(), in);
+    String address = Support.blank(c.answerAs()) ? "" : Support.text(c.answerAs(), in).strip();
+    String sender = address.isEmpty() ? Support.text(c.sender(), in) : address;
     String text = Support.render(c.text(), in);
     int wait = waitOf(c);
     boolean first = FIRST.equals(c.until());
@@ -200,6 +212,9 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
           Integration.body(text, sender, Integration.attachments(c.attachments(), in));
       if (host.simulating()) {
         return Outputs.to("out", Support.write(in, c.resultPath(), preview(path, query, body, wait)));
+      }
+      if (!address.isEmpty()) {
+        checkAddress(host, s, address);
       }
       Instant deadline = host.now().plusSeconds(wait);
       try (KitHttp http = Integration.client(host, s, Duration.ofSeconds(hold).plus(MARGIN), 5)) {
@@ -304,6 +319,62 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
     } catch (NodeError e) {
       Integration.alarmFor(host, e);
       throw scrub(Integration.notAllowed(e, "'" + sender + "' send to '" + bot + "'"), s.key());
+    }
+  }
+
+  /**
+   * Before a message is sent under an address: SOAR lists it as this integration's and active
+   * (SOAR's list, kept a minute for every node of the service, asked again once before a refusal).
+   * Else the words, and nothing is sent. Where SOAR's list cannot be read (Manage its addresses
+   * switched off on a SOAR before 1.4.15) a poll of the stream for the address tells whether it is
+   * the integration's; a deactivated one is refused by SOAR itself (409), and nothing is sent.
+   */
+  static void checkAddress(NodeHost<?> host, SoarIntegrationService s, String address)
+      throws NodeError {
+    if (!Addresses.valid(address)) {
+      throw new NodeError(
+          "Not sent: '"
+              + address
+              + "' (Answer as) is not an address: lowercase words separated by hyphens, at most "
+              + Addresses.MAX_NAME
+              + " characters");
+    }
+    JsonNode found;
+    try {
+      if (!Addresses.listReadable(Integration.Shared.capabilities(host, s))) {
+        // SOAR's list cannot be read: a poll of the stream for the address tells whether it is
+        // the integration's; whether it is active, SOAR's answer to the send says (409).
+        if (Addresses.probe(host, s, address)) {
+          return;
+        }
+        found = null;
+      } else {
+        found = Addresses.find(Addresses.list(host, s), address);
+        if (found == null || !found.path("active").asBoolean(false)) {
+          Addresses.stale(s);
+          found = Addresses.find(Addresses.list(host, s), address);
+        }
+      }
+    } catch (NodeError | com.modcron.node.Overloaded e) {
+      // SOAR out of reach or short of memory: the send says what is wrong.
+      return;
+    }
+    if (found == null) {
+      throw new NodeError(
+          "Not sent: '"
+              + address
+              + "' (Answer as) is not one of this integration's addresses in SOAR. Register it"
+              + " with a SOAR Bot In (integration) node, or ask a SOAR admin to add it for this"
+              + " integration in SOAR → Settings → Modcron; or empty Answer as to send as the"
+              + " Sender");
+    }
+    if (!found.path("active").asBoolean(false)) {
+      throw new NodeError(
+          "Not sent: the address '"
+              + address
+              + "' (Answer as) is deactivated in SOAR. A SOAR admin can switch it on again in"
+              + " SOAR → Settings → Modcron; a SOAR Bot In (integration) node with this address"
+              + " switches it on when it starts");
     }
   }
 
@@ -474,10 +545,20 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
       problems.add(Problem.error("bot", "Name the bot."));
     }
     Support.checkTemplate("bot", c.bot(), problems);
-    if (Support.blank(c.sender())) {
-      problems.add(Problem.error("sender", "Name the sender."));
+    if (Support.blank(c.sender()) && Support.blank(c.answerAs())) {
+      problems.add(Problem.error("sender", "Name the sender, or set Answer as."));
     }
     Support.checkTemplate("sender", c.sender(), problems);
+    Support.checkTemplate("answerAs", c.answerAs(), problems);
+    String a = c.answerAs() == null ? "" : c.answerAs().strip();
+    if (!a.isEmpty() && !a.contains("{{") && !Addresses.valid(a)) {
+      problems.add(
+          Problem.error(
+              "answerAs",
+              "An address is lowercase words separated by hyphens, at most "
+                  + Addresses.MAX_NAME
+                  + " characters, such as ticket-intake."));
+    }
     Support.checkTemplate("text", c.text(), problems);
     boolean noFiles = c.attachments() == null || c.attachments().stream().allMatch(Support::blank);
     if (Support.blank(c.text()) && noFiles) {

@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/integrations/v1/bots/helper-bot/messages",
+    "headers": {
+      "Authorization": "Bearer mck_… (relay)",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "sender": "ticket-intake",
+      "text": "not mine"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "'ticket-intake' is a reserved name, a remote caller's or another integration's address: use another sender name"
+    }
+  }
+}

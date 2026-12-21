@@ -44,6 +44,21 @@ final class RecordedEvents implements AutoCloseable {
   /** How long a made-up empty answer is held (a long-poll with nothing new). */
   volatile long holdMillis = 200;
 
+  /**
+   * The answers to {@code /addresses} calls, by "METHOD path" (such as "POST /addresses"): the
+   * next recording of each list, in order; the last one stays for later calls.
+   */
+  final Map<String, Deque<String>> addressAnswers = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** Every /addresses call, as "METHOD path body". */
+  final List<String> addressCalls = new CopyOnWriteArrayList<>();
+
+  /** The next calls of "METHOD path" are answered with these recordings ("raw:status:body" too). */
+  RecordedEvents onAddresses(String call, String... names) {
+    addressAnswers.computeIfAbsent(call, k -> new java.util.concurrent.ConcurrentLinkedDeque<>()).addAll(List.of(names));
+    return this;
+  }
+
   /** The recordings answered, in order. */
   final List<String> answered = new CopyOnWriteArrayList<>();
 
@@ -132,7 +147,25 @@ final class RecordedEvents implements AutoCloseable {
           String cursor = q.getOrDefault("after", "0");
           send(ex, 200, "{\"ok\":true,\"cursor\":" + cursor + ",\"events\":[]}", Map.of());
         }
-        default -> send(ex, 404, "{\"ok\":false,\"error\":\"no route\"}", Map.of());
+        default -> {
+          if (path.startsWith(FakeEvents.API + "/addresses")) {
+            String call = ex.getRequestMethod() + " " + path.substring(FakeEvents.API.length());
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            addressCalls.add(call + (body.isEmpty() ? "" : " " + body));
+            Deque<String> d = addressAnswers.get(call);
+            String next = d == null ? null : d.size() > 1 ? d.pollFirst() : d.peekFirst();
+            if (next == null) {
+              send(ex, 404, "{\"ok\":false,\"error\":\"no route\"}", Map.of());
+            } else if (next.startsWith("raw:")) {
+              String[] parts = next.split(":", 3);
+              send(ex, Integer.parseInt(parts[1]), parts[2], Map.of());
+            } else {
+              answer(ex, next);
+            }
+          } else {
+            send(ex, 404, "{\"ok\":false,\"error\":\"no route\"}", Map.of());
+          }
+        }
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();

@@ -1,0 +1,43 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=2&wait=0&types=bot.outbound",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 4,
+      "events": [
+        {
+          "id": 3,
+          "type": "bot.outbound",
+          "at": "2026-12-21T00:35:57.098Z",
+          "name": "ops-pager-test",
+          "bot": "triage-bot",
+          "messageId": "m3",
+          "seq": 3,
+          "text": "test page, please ignore",
+          "attachments": []
+        },
+        {
+          "id": 4,
+          "type": "bot.outbound",
+          "at": "2026-12-21T00:35:57.101Z",
+          "name": "ticket-intake",
+          "bot": "helper-bot",
+          "messageId": "m4",
+          "seq": 4,
+          "text": "One more: the scanner jams.",
+          "attachments": []
+        }
+      ]
+    }
+  }
+}

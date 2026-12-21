@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=2&wait=0&names=ticket-intake,nobody-here,gone",
+    "headers": {
+      "Authorization": "Bearer mck_… (modcron)"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "no addresses 'nobody-here', 'gone'",
+      "unknown": [
+        "nobody-here",
+        "gone"
+      ]
+    }
+  }
+}
