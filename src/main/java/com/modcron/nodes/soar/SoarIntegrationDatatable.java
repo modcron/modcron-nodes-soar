@@ -46,7 +46,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " (read when the node starts); an operation SOAR does not list is refused, by name,"
             + " with nothing sent. Password fields come masked (••••••) unless named in Fields."
             + " Writes are recorded in SOAR as by this integration, or as the Sender you name (a"
-            + " human or bot name). Writes SOAR's answer to the result path: {tables} for"
+            + " human or bot name). It writes SOAR's answer to the result path: {tables} for"
             + " list-tables, {table} for table, {rows, total, offset, limit} for query, {record,"
             + " version, deleted} for read and update, {numbers, rows} for insert, {record,"
             + " deleted, version} for delete and restore. More than 500 records to insert are"
@@ -174,8 +174,8 @@ public class SoarIntegrationDatatable implements ProcessNode<SoarIntegrationData
               kind = FieldKind.LIST,
               showWhen = "operation=query|read",
               help =
-                  "For query: only these fields. For both: password fields named here come"
-                      + " unmasked.",
+                  "For query: only these fields. For query and read: password fields named here"
+                      + " come unmasked.",
               templates = true)
           List<String> fields,
       @Field(
@@ -200,8 +200,9 @@ public class SoarIntegrationDatatable implements ProcessNode<SoarIntegrationData
               label = "Expected version",
               showWhen = "operation=update",
               help =
-                  "Change the record only if it is still at this version (as read gives it);"
-                      + " else the message goes to the error output with the current record."
+                  "Change the record only if it is still at this version (the version read"
+                      + " gave); else the message goes to the error output with the current record"
+                      + " at the result path."
                       + " Empty: change it whatever its version. May use {{path}}.",
               templates = true)
           String expectedVersion,
