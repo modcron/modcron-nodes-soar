@@ -1,0 +1,78 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=8&wait=30",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 11,
+      "events": [
+        {
+          "id": 9,
+          "type": "group.message",
+          "at": "2026-12-20T23:01:53.903Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m1",
+          "seq": 1,
+          "sender": "anna",
+          "senderKind": "human",
+          "text": "Invoice 2026-121 coming up",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        },
+        {
+          "id": 10,
+          "type": "datatable.record",
+          "at": "2026-12-20T23:01:53.920Z",
+          "table": "orders",
+          "change": "inserted",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "inserted"
+            }
+          ],
+          "record": 4,
+          "version": 1,
+          "by": "integration:modcron",
+          "after": {
+            "title": "Invoice 2026-121",
+            "status": "open",
+            "amount": 99,
+            "#": 4,
+            "createdAt": "2026-12-20T23:01:53.920Z",
+            "createdBy": "integration:modcron"
+          },
+          "before": null,
+          "viaIntegration": true
+        },
+        {
+          "id": 11,
+          "type": "group.message",
+          "at": "2026-12-20T23:01:53.923Z",
+          "group": "client-x",
+          "groupId": "g-1",
+          "messageId": "m2",
+          "seq": 2,
+          "sender": "anna",
+          "senderKind": "human",
+          "text": "done, it is in the table",
+          "attachments": [],
+          "replyTo": null,
+          "viaIntegration": false
+        }
+      ]
+    }
+  }
+}

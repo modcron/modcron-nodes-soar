@@ -1,0 +1,911 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/capabilities",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "apiVersion": 1,
+      "serverVersion": "1.4.13-SNAPSHOT",
+      "integration": "modcron",
+      "capabilities": [
+        {
+          "id": "instance.list-bots",
+          "target": "instance",
+          "title": "List bots",
+          "description": "All bots (not terminated) with team, host, state and whether they are busy; for dropdowns.",
+          "icon": "🤖",
+          "method": "GET",
+          "path": "/bots",
+          "params": [],
+          "response": {
+            "ok": "boolean",
+            "paused": "boolean (delivery paused for the whole instance)",
+            "bots": "array of {name, team, host, state (running, stopped, starting, pending, exited, crashed, host_offline), busy (boolean or null when unknown), directMode, botState and botBusy (aliases of state and busy: the names the message answers use)}"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "instance.list-groups",
+          "target": "instance",
+          "title": "List groups",
+          "description": "All groups (chat, announce and log) with their mode and members; for dropdowns.",
+          "icon": "💬",
+          "method": "GET",
+          "path": "/groups",
+          "params": [],
+          "response": {
+            "ok": "boolean",
+            "groups": "array of {name, id (permanent: stays when the group is renamed), mode (chat, announce, log), active, members, formerNames (earlier names, still accepted as aliases)}; members is the list as stored: human and bot names plus patterns (team:<id> = every bot of that team, all:bots = every bot), so its length is not a head count; log groups hold humans only"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "instance.file",
+          "target": "instance",
+          "title": "Download a file",
+          "description": "A file attached to a message (the attachment urls in message answers point here).",
+          "icon": "📎",
+          "method": "GET",
+          "path": "/files/{fileId}",
+          "params": [
+            {
+              "name": "fileId",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the file id from an attachment url"
+            }
+          ],
+          "response": {
+            "(body)": "the file"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.message",
+          "target": "bot",
+          "title": "Send a message to a bot",
+          "description": "Posts a message to a bot as the given sender and, with ?wait=N, returns the bot's reply (until its turn has ended, or until=first). Body {text, sender, attachments?}: a human or bot name sends as that principal in its conversation with the bot; any other name is an external sender.",
+          "icon": "✉️",
+          "method": "POST",
+          "path": "/bots/{bot}/messages",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            },
+            {
+              "name": "sender",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "who the message is from: a human or bot name sends as that principal, any other name is an external sender"
+            },
+            {
+              "name": "text",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "the message text (max 65536 characters); may be empty when there are attachments"
+            },
+            {
+              "name": "attachments",
+              "in": "body",
+              "type": "array",
+              "required": false,
+              "description": "files: [{name, mimeType?, data (base64) or url}]"
+            },
+            {
+              "name": "wait",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "seconds (max 120) to hold the request for the bot's reply and the end of its turn; 0 = do not wait",
+              "default": 0
+            },
+            {
+              "name": "until",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "'first': return at the bot's first reply instead of at the end of its turn"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "messageId": "string",
+            "seq": "number",
+            "botState": "string (running, stopped, starting, pending, exited, crashed, host_offline)",
+            "botBusy": "boolean or null (always; null when the bot's host reports none)",
+            "turnEnded": "boolean (only with wait, or when the bot cannot answer soon: then false)",
+            "timedOut": "boolean (only with wait, or when the bot cannot answer soon: then false)",
+            "replies": "array of {seq, messageId, direction ('from-bot'), from, text, sentAt, attachments: [{name, mimeType (may be null), size, url}]} (only with wait, or when the bot cannot answer soon: then empty); only the bot's own messages, not notices of the system",
+            "note": "string (only when wait was asked but the bot is stopped, crashed or host_offline: the wait was dropped, the message is queued; read bot.messages later)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.messages",
+          "target": "bot",
+          "title": "Read a bot conversation",
+          "description": "The messages of a sender's conversation with a bot after ?after=<seq>&sender=<name>; with ?wait=N it holds until the bot answers and its turn has ended (the turn-end signal is turnEnded / botBusy).",
+          "icon": "📜",
+          "method": "GET",
+          "path": "/bots/{bot}/messages",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            },
+            {
+              "name": "sender",
+              "in": "query",
+              "type": "string",
+              "required": true,
+              "description": "who the message is from: a human or bot name sends as that principal, any other name is an external sender"
+            },
+            {
+              "name": "after",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "only messages with a seq above this",
+              "default": 0
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "at most this many messages (max 500)",
+              "default": 100
+            },
+            {
+              "name": "wait",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "seconds (max 120) to hold the request for the bot's reply and the end of its turn; 0 = do not wait",
+              "default": 0
+            },
+            {
+              "name": "until",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "'first': return at the bot's first reply instead of at the end of its turn"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "bot": "string",
+            "sender": "string",
+            "botState": "string (as in bot.message)",
+            "botBusy": "boolean or null",
+            "turnEnded": "boolean",
+            "timedOut": "boolean (only with wait)",
+            "messages": "array of {seq, messageId, direction ('from-bot' or 'to-bot'), from, text, sentAt, attachments: [{name, mimeType (may be null), size, url}]}, oldest first, at most limit, not notices of the system",
+            "lastSeq": "number (the last returned seq, or after when there are none: pass it as the next after)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "group.message",
+          "target": "group",
+          "title": "Send a message to a group",
+          "description": "Posts a message to a group (log groups too) as the given sender. Body {text, sender, attachments?}: a human or bot name sends as that principal (a bot must be allowed to post there), any other name is an external sender. A bot's post over the group rate limit is held back and answered 200 {queued: true, delaySeconds}; only when so many are queued that it would wait over 5 minutes is it refused with 429 (not sent).",
+          "icon": "📢",
+          "method": "POST",
+          "path": "/groups/{group}/messages",
+          "params": [
+            {
+              "name": "group",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the group's name (a leading # is allowed)"
+            },
+            {
+              "name": "sender",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "who the message is from: a human or bot name sends as that principal, any other name is an external sender"
+            },
+            {
+              "name": "text",
+              "in": "body",
+              "type": "string",
+              "required": true,
+              "description": "the message text (max 65536 characters); may be empty when there are attachments"
+            },
+            {
+              "name": "attachments",
+              "in": "body",
+              "type": "array",
+              "required": false,
+              "description": "files: [{name, mimeType?, data (base64) or url}]"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "group": "string (the group's name)",
+            "messageId": "string (absent when queued)",
+            "seq": "number (absent when queued)",
+            "queued": "boolean (only when true: a bot's post held back by the group rate limit, it is posted after delaySeconds; there is no messageId or seq yet)",
+            "delaySeconds": "number (only with queued)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.start",
+          "target": "bot",
+          "title": "Start a bot",
+          "description": "Starts the bot's process on its host.",
+          "icon": "▶️",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/start",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)",
+            "botState": "string (alias of state)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.stop",
+          "target": "bot",
+          "title": "Stop a bot",
+          "description": "Stops the bot's process; it stays stopped until started.",
+          "icon": "⏹️",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/stop",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)",
+            "botState": "string (alias of state)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.restart",
+          "target": "bot",
+          "title": "Restart a bot",
+          "description": "Stops and starts the bot's process.",
+          "icon": "🔄",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/restart",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)",
+            "botState": "string (alias of state)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.abort",
+          "target": "bot",
+          "title": "Abort the current turn",
+          "description": "Interrupts the turn the bot is working on; the work of that turn is lost.",
+          "icon": "✋",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/abort",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)",
+            "botState": "string (alias of state)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.compact",
+          "target": "bot",
+          "title": "Compact the context",
+          "description": "Summarises the bot's conversation to free context; the detail is lost.",
+          "icon": "🗜️",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/compact",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)",
+            "botState": "string (alias of state)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "bot.clear-queue",
+          "target": "bot",
+          "title": "Clear the Pi queue",
+          "description": "Drops the steering and follow-up messages queued inside the bot's Pi.",
+          "icon": "🧽",
+          "method": "POST",
+          "path": "/bots/{bot}/actions/clear-queue",
+          "params": [
+            {
+              "name": "bot",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the bot's name"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "bot": "string",
+            "state": "string (the bot's state afterwards)",
+            "botState": "string (alias of state)"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "instance.resume-all",
+          "target": "instance",
+          "title": "Resume all",
+          "description": "Resumes deliveries to bots after Pause all.",
+          "icon": "⏯️",
+          "method": "POST",
+          "path": "/instance/actions/resume-all",
+          "params": [],
+          "response": {
+            "ok": "boolean",
+            "action": "string",
+            "paused": "boolean"
+          },
+          "destructive": false,
+          "since": "1.1.0"
+        },
+        {
+          "id": "events.group-messages",
+          "target": "instance",
+          "title": "Group messages (events)",
+          "description": "New messages in groups (log groups included; never DMs) as group.message events of GET /events: a long-poll over a cursor. Without after it answers at once with the current cursor; with after it returns the events after it, or holds up to wait seconds and answers empty with the same cursor. At-least-once: skip events whose id you have seen. A cursor older than the replay window (7 days), or above the current one (a restored server), gets 409 {oldest, current}: restart from current and treat it as a gap. At most 16 open polls per key (429).",
+          "icon": "📥",
+          "method": "GET",
+          "path": "/events",
+          "params": [
+            {
+              "name": "after",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "the cursor of the previous answer; omitted = start now (answers at once with the current cursor, no backlog)"
+            },
+            {
+              "name": "wait",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "seconds (0 to 60) to hold the request when there are no events yet",
+              "default": 30
+            },
+            {
+              "name": "types",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "comma list of event types: group.message (default: every type whose capability is on)"
+            },
+            {
+              "name": "groups",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "comma list of group names or ids (former names too); default every group. Unknown or deleted ones are 404 {error, unknown: [...]}"
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "at most this many events (1 to 500); with more waiting, the cursor points after the last one returned",
+              "default": 100
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "cursor": "number (opaque: send it back as after; unchanged when there are no events)",
+            "events": "array of {id (the event's cursor position: skip duplicates by id), type ('group.message'), at, group (its current name), groupId (permanent), messageId, seq (the message seq, as in bot.messages; not the id), sender, senderKind (human, bot, external or system), text, attachments: [{name, mimeType (may be null), size, url}], replyTo (seq of the answered question, or null), viaIntegration (true for posts this integration made itself)}, oldest first"
+          },
+          "destructive": false,
+          "since": "1.4.13"
+        },
+        {
+          "id": "events.datatables",
+          "target": "instance",
+          "title": "Datatable changes (events)",
+          "description": "Changes of datatable records as datatable.record events of GET /events (same cursor and rules as events.group-messages): one event per change (inserted, updated, deleted, restored), with matched listing every tables= entry it matched (a view: entered, left or updated as seen through it). The whole record in after (and before for updates and deletions); password fields masked.",
+          "icon": "🗂️",
+          "method": "GET",
+          "path": "/events",
+          "params": [
+            {
+              "name": "after",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "the cursor of the previous answer; omitted = start now"
+            },
+            {
+              "name": "wait",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "seconds (0 to 60) to hold the request when there are no events yet",
+              "default": 30
+            },
+            {
+              "name": "types",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "comma list: datatable.record, group.message (default: every type whose capability is on)"
+            },
+            {
+              "name": "tables",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "comma list of table ids, or <table>:<view> for the changes as seen through a view (entered / left / updated); default every table. Unknown ones are 404 {error, unknown: [...]}"
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "at most this many events (1 to 500)",
+              "default": 100
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "cursor": "number (opaque: send it back as after)",
+            "events": "array of {id, type ('datatable.record'), at, table, change (inserted, updated, deleted, restored), matched: [{table, view (null for a plain table entry), change (the raw change; for a view: entered, left or updated)}] (every tables= entry that matched; without tables= the table itself), record (its number), version, by, after (the record after the change, null when deleted), before (the record before it: updates and deletions, else null), viaIntegration}, oldest first"
+          },
+          "destructive": false,
+          "since": "1.4.13"
+        },
+        {
+          "id": "datatable.read",
+          "target": "datatable",
+          "title": "Read datatables",
+          "description": "Every datatable on the instance: the list, a table's fields and views, its records (a filter, a sort, a view, paging) and single records. Same filters as the bots' datatable tools; password fields are masked unless named in fields.",
+          "icon": "📖",
+          "method": "GET",
+          "path": "/datatables/{table}/records",
+          "params": [
+            {
+              "name": "table",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the table's id"
+            },
+            {
+              "name": "filter",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "a filter as JSON, as in the bots' datatable_query: {\"status\": {\"$ne\": \"done\"}}"
+            },
+            {
+              "name": "sort",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "comma list of fields, - for descending (default # or the view's sort)"
+            },
+            {
+              "name": "view",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "a saved view: its filter, sort and columns apply"
+            },
+            {
+              "name": "fields",
+              "in": "query",
+              "type": "string",
+              "required": false,
+              "description": "comma list of fields to return (password fields named here are not masked)"
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "at most this many rows (1 to 500)",
+              "default": 20
+            },
+            {
+              "name": "offset",
+              "in": "query",
+              "type": "integer",
+              "required": false,
+              "description": "rows to skip",
+              "default": 0
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "table": "string",
+            "view": "string or null",
+            "total": "number (matches before paging)",
+            "offset": "number",
+            "limit": "number",
+            "rows": "array of object: the record's fields plus # (its number), _version, createdAt, createdBy, updatedAt, updatedBy; password fields masked unless named in fields"
+          },
+          "destructive": false,
+          "since": "1.4.13",
+          "endpoints": [
+            {
+              "method": "GET",
+              "path": "/datatables",
+              "params": [],
+              "response": {
+                "ok": "boolean",
+                "tables": "array of {id, name, description, owner, rows, views: [{name, description, type}], updatedAt}"
+              }
+            },
+            {
+              "method": "GET",
+              "path": "/datatables/{table}",
+              "params": [
+                {
+                  "name": "table",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the table's id"
+                }
+              ],
+              "response": {
+                "ok": "boolean",
+                "table": "object {id, name, description, owner, strict, rows, fields: [{name, type, description, options, ...}], views: [{name, description, type, filter, sort, columns, groupBy, limit}]}"
+              }
+            },
+            {
+              "method": "GET",
+              "path": "/datatables/{table}/records",
+              "params": [
+                {
+                  "name": "table",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the table's id"
+                },
+                {
+                  "name": "filter",
+                  "in": "query",
+                  "type": "string",
+                  "required": false,
+                  "description": "a filter as JSON, as in the bots' datatable_query: {\"status\": {\"$ne\": \"done\"}}"
+                },
+                {
+                  "name": "sort",
+                  "in": "query",
+                  "type": "string",
+                  "required": false,
+                  "description": "comma list of fields, - for descending (default # or the view's sort)"
+                },
+                {
+                  "name": "view",
+                  "in": "query",
+                  "type": "string",
+                  "required": false,
+                  "description": "a saved view: its filter, sort and columns apply"
+                },
+                {
+                  "name": "fields",
+                  "in": "query",
+                  "type": "string",
+                  "required": false,
+                  "description": "comma list of fields to return (password fields named here are not masked)"
+                },
+                {
+                  "name": "limit",
+                  "in": "query",
+                  "type": "integer",
+                  "required": false,
+                  "description": "at most this many rows (1 to 500)",
+                  "default": 20
+                },
+                {
+                  "name": "offset",
+                  "in": "query",
+                  "type": "integer",
+                  "required": false,
+                  "description": "rows to skip",
+                  "default": 0
+                }
+              ],
+              "response": {
+                "ok": "boolean",
+                "table": "string",
+                "view": "string or null",
+                "total": "number (matches before paging)",
+                "offset": "number",
+                "limit": "number",
+                "rows": "array of object: the record's fields plus # (its number), _version, createdAt, createdBy, updatedAt, updatedBy; password fields masked unless named in fields"
+              }
+            },
+            {
+              "method": "GET",
+              "path": "/datatables/{table}/records/{n}",
+              "params": [
+                {
+                  "name": "table",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the table's id"
+                },
+                {
+                  "name": "n",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the record's number (#)"
+                },
+                {
+                  "name": "fields",
+                  "in": "query",
+                  "type": "string",
+                  "required": false,
+                  "description": "comma list of fields to return unmasked (password fields)"
+                }
+              ],
+              "response": {
+                "ok": "boolean",
+                "record": "object: the record's fields plus # (its number), _version, createdAt, createdBy, updatedAt, updatedBy; password fields masked unless named in fields",
+                "version": "number",
+                "deleted": "boolean (in the trash)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "datatable.write",
+          "target": "datatable",
+          "title": "Write datatable records",
+          "description": "Insert records (at most 500 per call), change one (a merge patch or operators, optionally only at an expected version) or restore one from the trash. Same rules as the bots' datatable tools (strict fields, limits). A version conflict is 409 with the current record.",
+          "icon": "✏️",
+          "method": "POST",
+          "path": "/datatables/{table}/records",
+          "params": [
+            {
+              "name": "table",
+              "in": "path",
+              "type": "string",
+              "required": true,
+              "description": "the table's id"
+            },
+            {
+              "name": "records",
+              "in": "body",
+              "type": "array",
+              "required": true,
+              "description": "the new records: JSON objects of field values (at most 500)"
+            },
+            {
+              "name": "sender",
+              "in": "body",
+              "type": "string",
+              "required": false,
+              "description": "who the change is recorded as (createdBy / updatedBy, and as whom bots' inbound lists see it); default integration:<name>"
+            }
+          ],
+          "response": {
+            "ok": "boolean",
+            "numbers": "array of numbers (the new records' #)",
+            "rows": "array of object: the record's fields plus # (its number), _version, createdAt, createdBy, updatedAt, updatedBy; password fields masked unless named in fields"
+          },
+          "destructive": false,
+          "since": "1.4.13",
+          "endpoints": [
+            {
+              "method": "POST",
+              "path": "/datatables/{table}/records",
+              "params": [
+                {
+                  "name": "table",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the table's id"
+                },
+                {
+                  "name": "records",
+                  "in": "body",
+                  "type": "array",
+                  "required": true,
+                  "description": "the new records: JSON objects of field values (at most 500)"
+                },
+                {
+                  "name": "sender",
+                  "in": "body",
+                  "type": "string",
+                  "required": false,
+                  "description": "who the change is recorded as (createdBy / updatedBy, and as whom bots' inbound lists see it); default integration:<name>"
+                }
+              ],
+              "response": {
+                "ok": "boolean",
+                "numbers": "array of numbers",
+                "rows": "array of object: the record's fields plus # (its number), _version, createdAt, createdBy, updatedAt, updatedBy; password fields masked unless named in fields"
+              }
+            },
+            {
+              "method": "PATCH",
+              "path": "/datatables/{table}/records/{n}",
+              "params": [
+                {
+                  "name": "table",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the table's id"
+                },
+                {
+                  "name": "n",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the record's number (#)"
+                },
+                {
+                  "name": "update",
+                  "in": "body",
+                  "type": "object",
+                  "required": true,
+                  "description": "a merge patch {\"status\": \"done\"} (null removes a field) or operators {\"$set\", \"$unset\", \"$inc\", \"$push\", \"$pull\"}"
+                },
+                {
+                  "name": "expectedVersion",
+                  "in": "body",
+                  "type": "integer",
+                  "required": false,
+                  "description": "only if the record is still at this version (else 409 with current)"
+                },
+                {
+                  "name": "sender",
+                  "in": "body",
+                  "type": "string",
+                  "required": false,
+                  "description": "who the change is recorded as (createdBy / updatedBy, and as whom bots' inbound lists see it); default integration:<name>"
+                }
+              ],
+              "response": {
+                "ok": "boolean",
+                "record": "object: the record's fields plus # (its number), _version, createdAt, createdBy, updatedAt, updatedBy; password fields masked unless named in fields",
+                "version": "number",
+                "current": "object (only in the 409 answer: the record as it is now, with version)"
+              }
+            },
+            {
+              "method": "POST",
+              "path": "/datatables/{table}/records/{n}/restore",
+              "params": [
+                {
+                  "name": "table",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the table's id"
+                },
+                {
+                  "name": "n",
+                  "in": "path",
+                  "type": "string",
+                  "required": true,
+                  "description": "the record's number (#)"
+                },
+                {
+                  "name": "sender",
+                  "in": "body",
+                  "type": "string",
+                  "required": false,
+                  "description": "who the change is recorded as (createdBy / updatedBy, and as whom bots' inbound lists see it); default integration:<name>"
+                }
+              ],
+              "response": {
+                "ok": "boolean",
+                "record": "number",
+                "deleted": "boolean (false)",
+                "version": "number"
+              }
+            }
+          ]
+        }
+      ],
+      "disabled": [
+        "bot.reset",
+        "instance.pause-all",
+        "datatable.delete"
+      ]
+    }
+  }
+}

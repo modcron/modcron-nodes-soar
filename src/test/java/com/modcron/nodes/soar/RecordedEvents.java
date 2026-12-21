@@ -27,6 +27,9 @@ final class RecordedEvents implements AutoCloseable {
   private final HttpServer server;
   private final Deque<String> script = new ArrayDeque<>();
   volatile String capabilities = "capabilities";
+
+  /** When set, the recorded /capabilities answer is changed by it first (made up, say so). */
+  volatile java.util.function.UnaryOperator<tools.jackson.databind.node.ObjectNode> changeCapabilities;
   volatile boolean ownAddress;
 
   /** Every /events request's query, decoded, in order. */
@@ -83,7 +86,15 @@ final class RecordedEvents implements AutoCloseable {
       }
       String path = ex.getRequestURI().getRawPath();
       switch (path) {
-        case FakeEvents.API + "/capabilities" -> answer(ex, capabilities);
+        case FakeEvents.API + "/capabilities" -> {
+          var change = changeCapabilities;
+          if (change == null) {
+            answer(ex, capabilities);
+          } else {
+            var body = (tools.jackson.databind.node.ObjectNode) recording(capabilities).path("response").path("body").deepCopy();
+            send(ex, 200, change.apply(body).toString(), Map.of());
+          }
+        }
         case FakeEvents.API + "/groups" -> answer(ex, "groups-after-rename");
         case FakeEvents.API + "/events" -> {
           Map<String, String> q = FakeEvents.query(ex.getRequestURI().getRawQuery());

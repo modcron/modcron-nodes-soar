@@ -334,6 +334,72 @@ class SoarGroupInRecordedTest {
   }
 
   @Test
+  void withSoarsListOfSwitchedOffCapabilitiesTheNodeRuns() {
+    soar.capabilities = "capabilities-with-disabled"; // events.group-messages on, three others off
+    soar.then("events-one-group-message");
+    var h = host(List.of(), false, false);
+    placeAt(h, 0);
+    var r = start(h);
+    awaitScript();
+    assertThat(SoarGroupInTest.texts(r)).hasSize(1);
+    assertThat(r.host().alarm).isNull();
+  }
+
+  @Test
+  void theCapabilityInSoarsListOfSwitchedOffOnesIsSaidSwitchedOff() {
+    // Made up from the recording: events.group-messages moved to `disabled`.
+    soar.capabilities = "capabilities-with-disabled";
+    soar.changeCapabilities = b -> moveEvents(b, true);
+    var r = start(host(List.of(), false, false));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm)
+        .isEqualTo(
+            "SOAR has switched off 'events.group-messages' for this integration: turn it on in SOAR"
+                + " → Settings → Modcron");
+  }
+
+  @Test
+  void aCapabilityInNeitherListIsASoarTooOldWhateverItsVersion() {
+    // Made up from the recording: events.group-messages in neither list (version 1.4.13-SNAPSHOT).
+    soar.capabilities = "capabilities-with-disabled";
+    soar.changeCapabilities = b -> moveEvents(b, false);
+    var r = start(host(List.of(), false, false));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm)
+        .isEqualTo("This SOAR (1.4.13-SNAPSHOT) has no events: it needs 1.4.13 or later");
+    SoarGroupInTest.quiet();
+    assertThat(soar.polls).isEmpty();
+  }
+
+  static tools.jackson.databind.node.ObjectNode moveEvents(
+      tools.jackson.databind.node.ObjectNode b, boolean toDisabled) {
+    var caps = (tools.jackson.databind.node.ArrayNode) b.path("capabilities");
+    for (int i = caps.size() - 1; i >= 0; i--) {
+      if (caps.get(i).path("id").asString().equals(EventStream.CAPABILITY)) {
+        caps.remove(i);
+      }
+    }
+    if (toDisabled) {
+      ((tools.jackson.databind.node.ArrayNode) b.path("disabled")).add(EventStream.CAPABILITY);
+    }
+    return b;
+  }
+
+  @Test
+  void aDatatableRecordInTheStreamIsSkippedAndMovesThePlace() {
+    soar.then("events-mixed-messages-and-records");
+    var h = host(List.of(), false, true);
+    placeAt(h, 8);
+    var r = start(h);
+    awaitScript();
+    askedAsRecorded(0, "events-mixed-messages-and-records");
+    assertThat(SoarGroupInTest.payload(r, 0).path("eventId").asLong()).isEqualTo(9);
+    assertThat(SoarGroupInTest.payload(r, 1).path("eventId").asLong()).isEqualTo(11);
+    assertThat(r.host().emitted).hasSize(2);
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(11);
+  }
+
+  @Test
   void soarStoppingEndsThePollEmptyAndTheNodeGoesOnFromTheSamePlace() {
     soar.then("events-shutdown");
     var h = host(List.of(), false, false);

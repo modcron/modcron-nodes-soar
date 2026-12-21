@@ -23,3 +23,5 @@ Each file is `{request: {method, path, headers}, response: {status, headers, bod
 | `events-409-cursor-too-old.json` | a cursor whose next events are past the time the server keeps them |
 | `events-429-17th-poll.json` | the 17th open poll (16 were waiting) |
 | `events-shutdown.json` | an open poll when the server stops: empty, the same cursor, at once |
+| `capabilities-with-disabled.json` | from a later build (`1.4.13-SNAPSHOT`): the capabilities with the top-level `disabled` list (here `datatable.delete`, `bot.reset` and `instance.pause-all` switched off); the other `capabilities*.json` files are from before that list existed |
+| `events-mixed-messages-and-records.json` | from that later build: a group message, a datatable record and a group message, in one order with one cursor |
