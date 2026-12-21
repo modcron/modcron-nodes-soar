@@ -127,6 +127,11 @@ class TestHost<C extends Record> implements TriggerHost<C> {
       }
 
       public void set(String key, JsonNode value) {
+        Thread only = changesOnlyFrom;
+        if (only != null && Thread.currentThread() != only) {
+          // as the engine refuses a change from a stopped listener, except from its own stop
+          throw new com.modcron.node.TriggerDisabled("this listener was stopped");
+        }
         map.put(key, value);
       }
 
@@ -221,6 +226,9 @@ class TestHost<C extends Record> implements TriggerHost<C> {
       after.run();
     }
   }
+
+  /** When set, context changes from any other thread are refused (a listener being stopped). */
+  volatile Thread changesOnlyFrom;
 
   /** Run after each emit that was taken, on the emitting thread. */
   volatile Runnable afterEmit;

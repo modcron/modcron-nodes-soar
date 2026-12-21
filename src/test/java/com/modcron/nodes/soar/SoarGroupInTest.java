@@ -263,7 +263,10 @@ class SoarGroupInTest {
           Thread.ofVirtual()
               .start(
                   () -> {
+                    // From here, as in the engine, only the stop itself may change the context.
+                    r.host().changesOnlyFrom = Thread.currentThread();
                     stop(r);
+                    r.host().changesOnlyFrom = null;
                     stopped.complete(place(r)); // read the moment stop has returned
                   });
           quiet(); // the hand-over's save comes only after the stop began

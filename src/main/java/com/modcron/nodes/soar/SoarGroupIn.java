@@ -402,6 +402,19 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
           Thread.currentThread().interrupt();
         }
       }
+      // The place again, from stop itself: the engine may refuse a change from the node's own
+      // thread once the node is being replaced, but what stop saves counts.
+      EventStream.Position last;
+      synchronized (this) {
+        last = saved;
+      }
+      if (soar != null && last != null && !last.fresh()) {
+        try {
+          host.context(Context.Level.NODE).set(PLACE_KEY, place(soar, last));
+        } catch (ContextFull | TriggerDisabled e) {
+          // kept as it was: at least once across this stop
+        }
+      }
     }
 
     /** True from just before an emit until its place is saved. */
