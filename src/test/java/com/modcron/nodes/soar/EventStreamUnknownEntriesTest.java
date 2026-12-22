@@ -214,6 +214,27 @@ class EventStreamUnknownEntriesTest {
   }
 
   @Test
+  void aGroupAndATableOfTheSameNameAreToldApartBySoarsWordsInTheStream() {
+    soar.then(
+        "raw:404:{\"ok\":false,\"error\":\"no group 'shared'\",\"unknown\":[\"shared\"]}");
+    soar.when =
+        q -> "g-1,shared".equals(q.get("groups")) && "orders,shared".equals(q.get("tables"));
+    var group = member(G, Set.of("g-1", "shared"), true, 5);
+    var table = member(T, Set.of("orders", "shared"), true, 5);
+    SoarGroupInTest.await(() -> !group.told.isEmpty(), "the group node told");
+    soar.when = null;
+    int from = soar.polls.size();
+    awaitPolls(from + 2);
+    SoarGroupInTest.quiet();
+    assertThat(group.told).containsExactly(Set.of("shared"));
+    assertThat(table.told).isEmpty();
+    assertThat(pollsFrom(from))
+        .isNotEmpty()
+        .allSatisfy(
+            q -> assertThat(q).containsEntry("groups", "g-1").containsEntry("tables", "orders,shared"));
+  }
+
+  @Test
   void aTableNamedInTheSame404IsNotTakenForAnUnknownGroup() {
     aGroupAndATableAreUnknown();
     // a group that has the table's name (SOAR knows it) joins after

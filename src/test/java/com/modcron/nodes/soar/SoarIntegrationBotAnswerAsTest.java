@@ -174,6 +174,46 @@ class SoarIntegrationBotAnswerAsTest {
   }
 
   @Test
+  void withSoarsListOutOfReachTheMessageIsStillSentAndSoarsAnswerCounts() {
+    soar.on("GET", API + "/addresses", raw(500, "{\"ok\":false,\"error\":\"database locked\"}"));
+    soar.on("POST", MESSAGES, recorded("answer-bot-message-sender-address"));
+    start(Map.of());
+    h.send(IN);
+    h.next("out");
+    assertThat(soar.requests("GET", API + "/addresses")).hasSize(1);
+    assertThat(soar.requests("POST", MESSAGES)).hasSize(1);
+    assertThat(soar.requests("POST", MESSAGES).getFirst().body().path("sender").asString())
+        .isEqualTo("ticket-intake");
+  }
+
+  @Test
+  void withTheStreamOutOfReachForTheProbeTheMessageIsStillSent() {
+    soar = restart("capabilities-addresses-manage-off");
+    soar.on("GET", API + "/events", raw(500, "{\"ok\":false,\"error\":\"database locked\"}"));
+    soar.on("POST", MESSAGES, recorded("answer-bot-message-sender-address"));
+    start(Map.of());
+    h.send(IN);
+    h.next("out");
+    assertThat(soar.requests("GET", API + "/events")).hasSize(1);
+    assertThat(soar.requests("POST", MESSAGES)).hasSize(1);
+  }
+
+  @Test
+  void aBrokenTemplateInAnswerAsIsSaidInTheDraftCheck() {
+    var n = new SoarIntegrationBot();
+    var draft = new SoarIntegrationBotInRecordedTest.TestDraft(java.util.List.of());
+    for (String a : java.util.List.of("{{", "{{}}")) {
+      var c =
+          new SoarIntegrationBot.Config(
+              "soar", "b", null, a, "hi", null, 0, null, false, false, null, "payload");
+      assertThat(n.validate(c, draft))
+          .as(a)
+          .extracting(com.modcron.node.Problem::field)
+          .containsExactly("answerAs");
+    }
+  }
+
+  @Test
   void withTheListReadableUnderEventsItIsReadWithoutManage() {
     soar = restart("capabilities-addresses-read-under-events");
     soar.on("GET", API + "/addresses", recorded("addresses-list"));

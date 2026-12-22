@@ -564,6 +564,58 @@ class SoarIntegrationBotInRecordedTest {
     Addresses.release(s, "ops-pager-test", h2);
   }
 
+  /**
+   * Made up from the recording: the older shape without SOAR's list of switched-off capabilities,
+   * Messages to its addresses (events) not listed, and the given version.
+   */
+  static tools.jackson.databind.node.ObjectNode olderShape(
+      tools.jackson.databind.node.ObjectNode b, String version) {
+    b.remove("disabled");
+    b.put("serverVersion", version);
+    var caps = (tools.jackson.databind.node.ArrayNode) b.path("capabilities");
+    for (int i = caps.size() - 1; i >= 0; i--) {
+      if ("events.bot-outbound".equals(caps.get(i).path("id").asString(""))) {
+        caps.remove(i);
+      }
+    }
+    return b;
+  }
+
+  @Test
+  void withoutSoarsListOfSwitchedOffCapabilitiesTheVersionTellsWhetherTheNodeCanRun() {
+    for (String v : List.of("1.4.13", "1.4.13-SNAPSHOT", "1.4.14", "1.4.14-SNAPSHOT", "1.5.0")) {
+      Integration.Shared.forget();
+      Addresses.forget();
+      soar.changeCapabilities = b -> olderShape(b, v);
+      soar.onAddresses("GET /addresses", A + "addresses-list");
+      var r = start(host(config("ticket-intake"), 0));
+      SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm on " + v);
+      if (v.startsWith("1.4.13")) {
+        assertThat(r.host().alarm)
+            .as(v)
+            .isEqualTo(
+                "This SOAR (" + v + ") has no 'Messages to its addresses (events)': it needs"
+                    + " 1.4.14 or later");
+      } else {
+        // New enough: the capability is taken as switched off, not as missing.
+        assertThat(r.host().alarm).as(v).doesNotContain("it needs").contains("switched off");
+      }
+      r.stop().run();
+      running.remove(r);
+    }
+  }
+
+  @Test
+  void withoutSoarsListOfSwitchedOffCapabilitiesGroupInRunsOn1413() {
+    soar.capabilities = A + "capabilities";
+    soar.changeCapabilities = b -> olderShape(b, "1.4.13");
+    soar.then("events-one-group-message");
+    var g = startGroupIn(host(new SoarGroupIn.Config("soar", List.of(), false, false), 0));
+    awaitScript();
+    assertThat(g.host().emitted).hasSize(1);
+    assertThat(g.host().alarm).isNull();
+  }
+
   @Test
   void aSoarBeforeMessagesToAddressesRefusesTheNodeAndGroupInBesideStillRuns() {
     soar.capabilities = "capabilities-with-disabled"; // 1.4.13-SNAPSHOT: events, no addresses
