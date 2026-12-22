@@ -155,6 +155,14 @@ class EventStreamUnknownEntriesTest {
     return List.copyOf(soar.polls.subList(from, soar.polls.size()));
   }
 
+  /**
+   * Where the polls asked with the latest change start: the one stream has at most one poll in
+   * flight, and that one may have been asked before the change, though it is counted after it.
+   */
+  int afterTheOneInFlight() {
+    return soar.polls.size() + 1;
+  }
+
   void awaitPolls(int atLeast) {
     SoarGroupInTest.await(() -> soar.polls.size() >= atLeast, atLeast + " polls");
   }
@@ -175,7 +183,7 @@ class EventStreamUnknownEntriesTest {
     soar.when = null;
     away.ready = true;
     stream.nudge(away);
-    int from = soar.polls.size();
+    int from = afterTheOneInFlight();
     awaitPolls(from + 2);
     SoarGroupInTest.quiet();
     assertThat(pollsFrom(from)).isNotEmpty().allSatisfy(q -> assertThat(q).containsEntry("tables", "orders"));
@@ -194,7 +202,7 @@ class EventStreamUnknownEntriesTest {
     soar.when = null;
     away.ready = true;
     stream.nudge(away);
-    int from = soar.polls.size();
+    int from = afterTheOneInFlight();
     awaitPolls(from + 2);
     SoarGroupInTest.quiet();
     assertThat(pollsFrom(from)).isNotEmpty().allSatisfy(q -> assertThat(q).doesNotContainKey("tables"));
@@ -223,7 +231,7 @@ class EventStreamUnknownEntriesTest {
     var table = member(T, Set.of("orders", "shared"), true, 5);
     SoarGroupInTest.await(() -> !group.told.isEmpty(), "the group node told");
     soar.when = null;
-    int from = soar.polls.size();
+    int from = afterTheOneInFlight();
     awaitPolls(from + 2);
     SoarGroupInTest.quiet();
     assertThat(group.told).containsExactly(Set.of("shared"));
@@ -239,7 +247,7 @@ class EventStreamUnknownEntriesTest {
     aGroupAndATableAreUnknown();
     // a group that has the table's name (SOAR knows it) joins after
     var late = member(G, Set.of("g-1", "nope"), true, 5);
-    int from = soar.polls.size();
+    int from = afterTheOneInFlight();
     awaitPolls(from + 2);
     SoarGroupInTest.quiet();
     assertThat(late.told).isEmpty();
@@ -253,7 +261,7 @@ class EventStreamUnknownEntriesTest {
     aGroupAndATableAreUnknown();
     // a table that has the group's name (SOAR knows it) joins after
     var late = member(T, Set.of("g-9", "orders"), true, 5);
-    int from = soar.polls.size();
+    int from = afterTheOneInFlight();
     awaitPolls(from + 2);
     SoarGroupInTest.quiet();
     assertThat(late.told).isEmpty();
