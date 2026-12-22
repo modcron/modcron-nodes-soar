@@ -516,6 +516,34 @@ class SoarIntegrationBotInRecordedTest {
   }
 
   @Test
+  void anEngineWhoseStatusLineFailsLeavesTheNodeRunningWithTheWordsInItsLog() {
+    var h =
+        new TestHost<SoarIntegrationBotIn.Config>(config("ticket-intake")) {
+          @Override
+          public void statusText(String words) {
+            throw new IllegalStateException("status line gone");
+          }
+        };
+    h.services.put("soar", soar.service());
+    h.context(Context.Level.NODE)
+        .set(
+            EventReader.PLACE_KEY,
+            Json.MAPPER.readTree(
+                "{\"v\":1,\"soar\":\"" + soar.base() + FakeEvents.API + "\",\"after\":2,\"lastId\":2}"));
+    org.assertj.core.api.Assertions.assertThatNoException()
+        .isThrownBy(() -> StatusLine.show(h, "words"));
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    soar.then(A + "events-bot-outbound-names-filter");
+    var r = start(h);
+    awaitLog(r, "used by no running node");
+    awaitScript();
+    assertThat(r.host().emitted).hasSize(1);
+    assertThat(r.host().alarm).isNull();
+    assertThat(r.host().logLines)
+        .contains("info: " + Addresses.unusedWords(List.of("ops-pager-test")));
+  }
+
+  @Test
   void whenNoAddressIsUnusedAnyMoreNothingIsLoggedAndTheStatusLineIsCleared() {
     soar.onAddresses("GET /addresses", A + "addresses-list");
     var a = start(host(config("ticket-intake"), 2));
