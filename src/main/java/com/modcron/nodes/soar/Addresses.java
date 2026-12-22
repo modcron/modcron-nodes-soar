@@ -312,9 +312,13 @@ final class Addresses {
 
   /**
    * Whether the integration may read SOAR's list of its addresses: with Manage its addresses on,
-   * or where SOAR lists {@code GET /addresses} among the endpoints of Messages to its addresses
-   * (events) (SOAR 1.4.15). Told by what SOAR lists, never by its version.
+   * or where Messages to its addresses (events) lists the feature {@value #LIST_FEATURE} (SOAR
+   * 1.4.15). Told by what SOAR lists, never by its version; its endpoints list alone does not
+   * count.
    */
+  /** The feature of Messages to its addresses (events) that lets the integration read the list. */
+  static final String LIST_FEATURE = "list-addresses";
+
   static boolean listReadable(JsonNode caps) {
     if (caps == null) {
       return false;
@@ -324,9 +328,8 @@ final class Addresses {
     }
     for (JsonNode c : caps.path("capabilities")) {
       if (EventStream.OUTBOUND_CAPABILITY.equals(c.path("id").asString(""))) {
-        for (JsonNode e : c.path("endpoints")) {
-          if ("GET".equalsIgnoreCase(e.path("method").asString(""))
-              && "/addresses".equals(e.path("path").asString(""))) {
+        for (JsonNode f : c.path("features")) {
+          if (LIST_FEATURE.equals(f.asString(""))) {
             return true;
           }
         }

@@ -8,7 +8,7 @@ Each file is `{request, response}`. Keys are masked as `mck_… (<integration>)`
 |---|---|
 | `capabilities.json` | all on, with `events.bot-outbound` and `addresses.manage` |
 | `capabilities-addresses-manage-off.json` | `addresses.manage` off: listed in `disabled` |
-| `capabilities-addresses-read-under-events.json` | **made up** from the file above: `events.bot-outbound` also lists `GET /addresses` among its `endpoints`, as SOAR 1.4.15 does (the integration may read its own addresses without Manage its addresses) |
+| `capabilities-addresses-read-under-events.json` | **made up** from the file above: `events.bot-outbound` also lists `GET /events` and `GET /addresses` among its `endpoints` and the feature `list-addresses`, as SOAR 1.4.15 does (the integration may read its own addresses without Manage its addresses) |
 | `addresses-list-empty.json`, `addresses-list.json` | `GET /addresses`: own only |
 | `addresses-register.json` | `POST /addresses` → 201 |
 | `addresses-register-again.json` | the same name again → 200 (already its own) |

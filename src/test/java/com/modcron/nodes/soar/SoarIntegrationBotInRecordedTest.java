@@ -276,6 +276,28 @@ class SoarIntegrationBotInRecordedTest {
   }
 
   @Test
+  void theListIsReadUnderEventsOnlyWhenSoarListsTheFeatureNotForItsEndpointsAlone() {
+    JsonNode caps =
+        RecordedEvents.recording(A + "capabilities-addresses-read-under-events")
+            .path("response")
+            .path("body");
+    assertThat(Addresses.listReadable(caps)).isTrue();
+    for (JsonNode c : caps.path("capabilities")) {
+      if ("events.bot-outbound".equals(c.path("id").asString(""))) {
+        assertThat(c.path("endpoints").toString()).contains("/addresses");
+        ((tools.jackson.databind.node.ObjectNode) c).remove("features");
+      }
+    }
+    assertThat(Addresses.listReadable(caps)).isFalse();
+    assertThat(
+            Addresses.listReadable(
+                RecordedEvents.recording(A + "capabilities-addresses-manage-off")
+                    .path("response")
+                    .path("body")))
+        .isFalse();
+  }
+
+  @Test
   void manageOffWithTheListReadableADeactivatedAddressIsRefusedInWords() {
     soar.capabilities = A + "capabilities-addresses-read-under-events";
     soar.onAddresses(

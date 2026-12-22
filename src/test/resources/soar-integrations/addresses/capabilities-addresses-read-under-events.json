@@ -1041,6 +1041,10 @@
           "endpoints": [
             {
               "method": "GET",
+              "path": "/events"
+            },
+            {
+              "method": "GET",
               "path": "/addresses",
               "params": [],
               "response": {
@@ -1048,6 +1052,9 @@
                 "addresses": "array of {name, description (or null), active, createdBy (an admin's name, or integration:<name>), createdAt, deactivatedAt (or null)}"
               }
             }
+          ],
+          "features": [
+            "list-addresses"
           ]
         }
       ],

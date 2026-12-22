@@ -357,6 +357,7 @@ final class FakeEvents implements AutoCloseable {
       ObjectNode c = a.addObject().put("id", "events.bot-outbound");
       if (readUnderEvents) {
         c.putArray("endpoints").addObject().put("method", "GET").put("path", "/addresses");
+        c.putArray("features").add("list-addresses");
       }
     }
     if (knowsAddresses && manageOn) {
