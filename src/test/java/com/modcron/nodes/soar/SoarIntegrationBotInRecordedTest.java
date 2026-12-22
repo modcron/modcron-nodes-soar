@@ -915,8 +915,8 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(r.host().logLines)
         .contains(
             "info: Registered by Modcron, used by no running node on this server: ops-pager-test."
-                + " Modcron never deactivates an address; a SOAR admin can deactivate one in SOAR"
-                + " → Settings → Modcron (bots then get an error when they send to it).");
+                + " Modcron never deactivates an address; a SOAR admin can deactivate one in Settings"
+                + " › Modcron in SOAR (bots then get an error when they send to it).");
     assertThat(Addresses.statusWords(Addresses.unusedWords(List.of("ops-pager-test"))))
         .isEqualTo("Registered by Modcron, used by no running node: ops-pager-test");
   }

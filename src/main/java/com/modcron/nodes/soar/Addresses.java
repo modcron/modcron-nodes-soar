@@ -21,7 +21,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The integration's addresses in SOAR (SOAR's term: Integration address, a name bots can message
- * like a human): which running SOAR Bot In (integration) node of this server uses which address,
+ * like a person): which running SOAR Bot In (integration) node of this server uses which address,
  * SOAR's list of the integration's addresses ({@code GET /addresses}, kept a short while and
  * shared by every node of a service), and registering an address when a node starts ({@code POST
  * /addresses}).
@@ -29,7 +29,7 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>This plugin never deactivates an address: it never calls {@code DELETE /addresses/{name}},
  * nor {@code PATCH} with {@code active: false}. A node stopping, deleted or given another address
  * leaves the address as it is; the addresses registered by Modcron that no running node uses are
- * named in the nodes' log, and a SOAR admin deactivates them in SOAR → Settings → Modcron.
+ * named in the nodes' log, and a SOAR admin deactivates them in Settings › Modcron in SOAR.
  */
 final class Addresses {
   private Addresses() {}
@@ -348,8 +348,8 @@ final class Addresses {
     return "SOAR has no address '"
         + address
         + "' for this integration, and 'Manage its addresses' is switched off: ask a SOAR admin"
-        + " to add the address for this integration in SOAR → Settings → Modcron, or to switch on"
-        + " Manage its addresses, then deploy the flow";
+        + " to add the address for this integration in Settings › Modcron in SOAR, or to switch"
+        + " on Manage its addresses, then deploy the flow";
   }
 
   /**
@@ -385,8 +385,8 @@ final class Addresses {
             "The address '"
                 + address
                 + "' is deactivated in SOAR, and 'Manage its addresses' is switched off, so it"
-                + " cannot be switched on from here: ask a SOAR admin to switch it on in SOAR →"
-                + " Settings → Modcron, then deploy the flow");
+                + " cannot be switched on from here: ask a SOAR admin to switch it on in Settings ›"
+                + " Modcron in SOAR, then deploy the flow");
       }
       return new Registered(
           true, "The address '" + address + "' is this integration's in SOAR (added by " + had.path("createdBy").asString("a SOAR admin") + ")");
@@ -600,8 +600,8 @@ final class Addresses {
   /** The line when SOAR's list of addresses cannot be read. */
   static final String CANNOT_LIST =
       "'Manage its addresses' is switched off for this integration: the addresses registered by"
-          + " Modcron that no running node uses cannot be listed from here (SOAR → Settings →"
-          + " Modcron shows them).";
+          + " Modcron that no running node uses cannot be listed from here (Settings › Modcron"
+          + " in SOAR shows them).";
 
   /**
    * Writes the line to the log of every running node of the service when it differs from the
@@ -649,7 +649,7 @@ final class Addresses {
   static String unusedWords(List<String> unused) {
     return "Registered by Modcron, used by no running node on this server: "
         + String.join(", ", unused)
-        + ". Modcron never deactivates an address; a SOAR admin can deactivate one in SOAR →"
-        + " Settings → Modcron (bots then get an error when they send to it).";
+        + ". Modcron never deactivates an address; a SOAR admin can deactivate one in Settings ›"
+        + " Modcron in SOAR (bots then get an error when they send to it).";
   }
 }

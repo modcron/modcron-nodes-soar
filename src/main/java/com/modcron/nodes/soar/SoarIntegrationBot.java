@@ -365,15 +365,15 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
               + address
               + "' (Answer as) is not one of this integration's addresses in SOAR. Register it"
               + " with a SOAR Bot In (integration) node, or ask a SOAR admin to add it for this"
-              + " integration in SOAR → Settings → Modcron; or empty Answer as to send as the"
-              + " Sender");
+              + " integration in Settings › Modcron in SOAR; or leave Answer as empty to send as"
+              + " the Sender");
     }
     if (!found.path("active").asBoolean(false)) {
       throw new NodeError(
           "Not sent: the address '"
               + address
               + "' (Answer as) is deactivated in SOAR. A SOAR admin can switch it on again in"
-              + " SOAR → Settings → Modcron; a SOAR Bot In (integration) node with this address"
+              + " Settings › Modcron in SOAR; a SOAR Bot In (integration) node with this address"
               + " switches it on when it starts");
     }
   }

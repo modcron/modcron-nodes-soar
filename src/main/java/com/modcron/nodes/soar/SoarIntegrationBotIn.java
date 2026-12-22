@@ -20,7 +20,7 @@ import tools.jackson.databind.node.ObjectNode;
     category = "soar",
     icon = "robot",
     description =
-        "Gives the flow an address in SOAR that bots can message like a human, and sends one"
+        "Gives the flow an address in SOAR that bots can message like a person, and sends one"
             + " message into the flow for each message a bot sends to it: a bot's"
             + " send_message({to: \"ticket-intake\"}) (its outbound list must allow it). To answer"
             + " in the same conversation, use SOAR Bot (integration) with Answer as set to the"
@@ -48,11 +48,11 @@ import tools.jackson.databind.node.ObjectNode;
             + " soar-bot. bot is the bot that sent it; seq is the message's place in the"
             + " conversation, as SOAR Messages shows it; an attachment's url is read with SOAR"
             + " Action (instance.file). All SOAR event nodes using the same service on this"
-            + " server share one connection to SOAR, as SOAR lets one key hold only 16 at once."
+            + " server share one connection to SOAR, as SOAR lets one integration key hold only 16 connections at once."
             + " Each node keeps its own place in SOAR's stream in its context and saves it after"
             + " each message the flow took, so a restart, a deploy or a disable and enable goes on"
-            + " where it stopped: nothing is missed and nothing sent twice (only a reset racing a"
-            + " message can send that one message again). If the flow has no room and refuses a"
+            + " where it stopped: nothing is missed and nothing sent twice (only a reset of the node at"
+            + " the very moment of a message can send that message again). If the flow has no room and refuses a"
             + " message, only this node waits and then goes on from that message. SOAR keeps"
             + " events for a limited time (7 days unless set otherwise there): after a longer"
             + " outage the node goes on from now, and its alarm says that messages were missed"

@@ -18,7 +18,7 @@ SOAR 1.1.0 has an **integration API** (`/api/integrations/v1`): an admin connect
 | SOAR Group In | `soar-group-in` | a trigger: one message for each message posted in the chosen groups, or in every group (SOAR 1.4.13 and later) |
 | SOAR Datatable In (integration) | `soar-integration-datatable-in` | a trigger: one message for each change to a datatable's records, or to what is in one of its views (SOAR 1.4.13 and later) |
 | SOAR Datatable (integration) | `soar-integration-datatable` | reads, inserts, updates, deletes and restores datatable records (SOAR 1.4.13 and later) |
-| SOAR Bot In (integration) | `soar-integration-bot-in` | a trigger: gives the flow an address in SOAR that bots can message like a human, and sends one message into the flow for each message a bot sends to it (SOAR 1.4.14 and later) |
+| SOAR Bot In (integration) | `soar-integration-bot-in` | a trigger: gives the flow an address in SOAR that bots can message like a person, and sends one message into the flow for each message a bot sends to it (SOAR 1.4.14 and later) |
 
 **The service** `soar-integration` holds the *SOAR address* (without a path; the nodes add `/api/integrations/v1`) and the *Integration key* (a secret field). The key goes only to that address, as `Authorization: Bearer`, through the plugin kit's client (`host.httpClient(TlsTrust.VERIFIED)`: the server's proxy and trusted authorities), and is blanked in every error, log line and alarm.
 
@@ -92,7 +92,7 @@ A trigger on the same event stream as SOAR Group In (capability `events.datatabl
 
 ### SOAR Bot In (integration)
 
-A trigger on the same event stream (capability `events.bot-outbound`, **Messages to its addresses (events)**): it gives the flow an **address** in SOAR (SOAR's term: *Integration address*), a name any SOAR bot can message like a human, `send_message({to: "ticket-intake"})`, as its outbound list allows; each such message becomes one message in the flow. The flow answers in the same conversation with SOAR Bot (integration), *Answer as* the address and *Bot* `{{payload.bot}}`.
+A trigger on the same event stream (capability `events.bot-outbound`, **Messages to its addresses (events)**): it gives the flow an **address** in SOAR (SOAR's term: *Integration address*), a name any SOAR bot can message like a person, `send_message({to: "ticket-intake"})`, as its outbound list allows; each such message becomes one message in the flow. The flow answers in the same conversation with SOAR Bot (integration), *Answer as* the address and *Bot* `{{payload.bot}}`.
 
 **To use it:** (1) SOAR 1.4.14 or later; (2) the `soar-integration` service you already use, with no new key; (3) in *Settings › Modcron* in SOAR, **Messages to its addresses (events)** on for this integration, and **Manage its addresses** too if the node is to register the address itself (both start on); (4) choose the *Address* (lowercase words separated by hyphens, at most 40 characters) and a *Description* for SOAR (at most 300 characters; empty leaves SOAR's as it is); (5) deploy. The node registers the address and starts from now: the node log says "Registered the address 'ticket-intake' in SOAR for this integration" and "Listening to the address 'ticket-intake' from now".
 
