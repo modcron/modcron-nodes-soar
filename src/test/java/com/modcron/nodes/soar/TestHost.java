@@ -97,6 +97,14 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     return info;
   }
 
+  /** Every status line the node set (null clears it). */
+  final List<String> statusTexts = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  @Override
+  public void statusText(String words) {
+    statusTexts.add(words == null ? "(cleared)" : words);
+  }
+
   public Logger log() {
     return new Logger() {
       public void debug(String m) {

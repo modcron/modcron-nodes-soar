@@ -48,10 +48,13 @@ final class Addresses {
   /** What {@code createdBy} starts with for an address an integration registered itself. */
   static final String BY_INTEGRATION = "integration:";
 
-  /** How long SOAR's list of addresses is kept; a failure for {@link #FAILED_FOR}. */
-  static final long FOR = Duration.ofSeconds(60).toNanos();
+  /**
+   * How long SOAR's list of addresses (and a probe's answer) is kept: 60 seconds; a failed read
+   * only {@link #FAILED_FOR}, 5 seconds. Settings that tests shorten.
+   */
+  static volatile long FOR = Duration.ofSeconds(60).toNanos();
 
-  static final long FAILED_FOR = Duration.ofSeconds(5).toNanos();
+  static volatile long FAILED_FOR = Duration.ofSeconds(5).toNanos();
 
   /** How long after the last node start or stop the unused addresses are looked at. */
   static volatile Duration settle = Duration.ofSeconds(10);
@@ -310,21 +313,23 @@ final class Addresses {
     return false;
   }
 
+  /** The feature of Messages to its addresses (events) that lets the integration read the list. */
+  static final String LIST_FEATURE = "list-addresses";
+
   /**
    * Whether the integration may read SOAR's list of its addresses: with Manage its addresses on,
    * or where Messages to its addresses (events) lists the feature {@value #LIST_FEATURE} (SOAR
    * 1.4.15). Told by what SOAR lists, never by its version; its endpoints list alone does not
    * count.
    */
-  /** The feature of Messages to its addresses (events) that lets the integration read the list. */
-  static final String LIST_FEATURE = "list-addresses";
-
   static boolean listReadable(JsonNode caps) {
+    return caps != null && (enabled(caps, MANAGE) || readableWithoutManage(caps));
+  }
+
+  /** Whether the list can be read with Manage its addresses off: by the feature alone. */
+  static boolean readableWithoutManage(JsonNode caps) {
     if (caps == null) {
       return false;
-    }
-    if (enabled(caps, MANAGE)) {
-      return true;
     }
     for (JsonNode c : caps.path("capabilities")) {
       if (EventStream.OUTBOUND_CAPABILITY.equals(c.path("id").asString(""))) {
@@ -349,7 +354,8 @@ final class Addresses {
 
   /**
    * Manage its addresses is off: the address is used if it is the integration's already (a SOAR
-   * admin added it). SOAR's list says so where it can be read; else a poll of the stream.
+   * admin added it). SOAR's list says so where it can be read without that capability; else a
+   * poll of the stream. SOAR's 403 is believed over capabilities read before it (kept a minute).
    */
   private static Registered useWithoutManage(
       NodeHost<?> host, SoarIntegrationService s, String address, JsonNode caps) {
@@ -360,7 +366,7 @@ final class Addresses {
         caps = null;
       }
     }
-    if (listReadable(caps)) {
+    if (readableWithoutManage(caps)) {
       JsonNode had;
       try {
         had = find(list(host, s), address);

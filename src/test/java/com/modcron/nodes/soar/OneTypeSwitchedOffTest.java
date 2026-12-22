@@ -121,6 +121,10 @@ class OneTypeSwitchedOffTest {
     long refused = System.nanoTime();
     int from = soar.polls.size();
     SoarGroupInTest.await(() -> bot.alarm != null, "the bot node's alarm");
+    // The group node's polls succeed meanwhile: the bot node's alarm stands.
+    SoarGroupInTest.await(() -> soar.polls.size() >= from + 3, "the group node's polls");
+    assertThat(soar.polls.subList(from, from + 3)).noneMatch(OneTypeSwitchedOffTest::asksOutbound);
+    assertThat(bot.alarm).startsWith("SOAR has switched off 'Messages to its addresses (events)'");
     SoarGroupInTest.await(
         () -> soar.polls.subList(from, soar.polls.size()).stream().anyMatch(OneTypeSwitchedOffTest::asksOutbound),
         "bot.outbound asked for again");

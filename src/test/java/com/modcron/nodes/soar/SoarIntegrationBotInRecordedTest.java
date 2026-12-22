@@ -49,6 +49,8 @@ class SoarIntegrationBotInRecordedTest {
     EventStream.testWait = null;
     EventReader.testWait = null;
     Addresses.settle = Duration.ofSeconds(10);
+    Addresses.FOR = Duration.ofSeconds(60).toNanos();
+    Addresses.FAILED_FOR = Duration.ofSeconds(5).toNanos();
     SoarGroupInTest.await(() -> EventStream.running() == 0, "every stream ended");
     for (Running r : running) {
       assertThat(String.join("\n", r.host().logLines)).doesNotContain(FakeEvents.KEY);
@@ -186,6 +188,110 @@ class SoarIntegrationBotInRecordedTest {
   }
 
   @Test
+  void afterRegisteringTheNextReadOfTheListAsksSoarAgain() throws Exception {
+    soar.onAddresses("GET /addresses", LIST_EMPTY, A + "addresses-list");
+    soar.onAddresses("POST /addresses", A + "addresses-register");
+    var r = start(host(config("ticket-intake"), 0));
+    awaitLog(r, "Registered the address");
+    assertThat(soar.addressCalls.stream().filter(c -> c.startsWith("GET")).count()).isEqualTo(1);
+    JsonNode list = Addresses.list(r.host(), soar.service());
+    assertThat(Addresses.find(list, "ticket-intake")).isNotNull();
+    assertThat(soar.addressCalls.stream().filter(c -> c.startsWith("GET")).count()).isEqualTo(2);
+  }
+
+  @Test
+  void aBadNameSoarRefusesWith400IsSaidAsARefusal() {
+    soar.onAddresses("GET /addresses", LIST_EMPTY);
+    soar.onAddresses("POST /addresses", A + "addresses-400-bad-name");
+    var r = start(host(config("ticket-intake"), 0));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm)
+        .startsWith("SOAR will not give this integration the address 'ticket-intake' (")
+        .endsWith("): choose another address. Names in SOAR are never reused.");
+    SoarGroupInTest.quiet();
+    assertThat(soar.polls).isEmpty();
+  }
+
+  @Test
+  void aDescriptionSoarWillNotSetLeavesTheNodeRunningAndTheLogSaysSo() {
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    soar.onAddresses(
+        "PATCH /addresses/ticket-intake", "raw:500:{\"ok\":false,\"error\":\"disk full\"}");
+    soar.then(A + "events-bot-outbound");
+    var r = start(host(new SoarIntegrationBotIn.Config("soar", "ticket-intake", "New words"), 0));
+    awaitScript();
+    assertThat(r.host().emitted).hasSize(1);
+    assertThat(r.host().alarm).isNull();
+    assertThat(r.host().logLines)
+        .anyMatch(
+            l -> l.startsWith(
+                "info: The address 'ticket-intake' is this integration's in SOAR; its description"
+                    + " could not be updated: ")
+                && l.contains("disk full"));
+  }
+
+  @Test
+  void manageListedButRefusedOnRegisteringGoesTheWayWithoutManage() {
+    soar.onAddresses("GET /addresses", LIST_EMPTY);
+    soar.onAddresses("POST /addresses", A + "addresses-403-manage-off");
+    soar.then(A + "events-names-deactivated-still-own", A + "events-bot-outbound");
+    var r = start(host(config("ops-pager-test"), 0));
+    awaitScript();
+    assertThat(r.host().alarm).isNull();
+    assertThat(r.host().logLines).contains("info: " + Addresses.cannotSeeWords("ops-pager-test"));
+    assertThat(r.host().logLines).noneMatch(l -> l.contains("Registering the address"));
+    assertThat(soar.polls.getFirst()).containsEntry("names", "ops-pager-test").containsEntry("wait", "0");
+  }
+
+  @Test
+  void manageListedButRefusedOnRegisteringUsesAnAdminsAddressFromTheListWhereItCanBeRead() {
+    // Made up from the recording: Manage its addresses listed too.
+    soar.capabilities = A + "capabilities-addresses-read-under-events";
+    soar.changeCapabilities =
+        b -> {
+          ((tools.jackson.databind.node.ArrayNode) b.path("capabilities"))
+              .addObject()
+              .put("id", "addresses.manage");
+          b.putArray("disabled");
+          return b;
+        };
+    soar.onAddresses(
+        "GET /addresses",
+        LIST_EMPTY,
+        "raw:200:{\"ok\":true,\"addresses\":[{\"name\":\"ticket-intake\",\"description\":null,"
+            + "\"active\":true,\"createdBy\":\"anna\"}]}");
+    soar.onAddresses("POST /addresses", A + "addresses-403-manage-off");
+    soar.then(A + "events-bot-outbound");
+    var r = start(host(config("ticket-intake"), 0));
+    awaitScript();
+    assertThat(r.host().alarm).isNull();
+    assertThat(r.host().logLines)
+        .contains("info: The address 'ticket-intake' is this integration's in SOAR (added by anna)");
+    assertThat(soar.addressCalls.stream().filter(c -> c.startsWith("GET")).count()).isEqualTo(2);
+  }
+
+  @Test
+  void manageListedButRefusedOnRegisteringAsksTheAdminWhenTheAddressIsNotOurs() {
+    soar.onAddresses("GET /addresses", LIST_EMPTY);
+    soar.onAddresses("POST /addresses", A + "addresses-403-manage-off");
+    soar.then(A + "events-404-unknown-name");
+    var r = start(host(config("nobody-here"), 0));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm).isEqualTo(Addresses.askAdminWords("nobody-here"));
+    assertThat(r.host().alarm).contains("'Manage its addresses' is switched off");
+    assertThat(soar.addressCalls.stream().filter(c -> c.startsWith("POST")).count()).isEqualTo(1);
+  }
+
+  @Test
+  void theListSayingManageIsOffTriesNoRegistering() {
+    soar.onAddresses("GET /addresses", A + "addresses-403-manage-off");
+    soar.then(A + "events-names-deactivated-still-own");
+    var r = start(host(config("ops-pager-test"), 0));
+    awaitLog(r, "cannot be seen from here");
+    assertThat(soar.addressCalls).noneMatch(c -> c.startsWith("POST"));
+  }
+
+  @Test
   void aNameAnotherIntegrationHasIsRefusedInWordsAndTheNodeDoesNotStart() {
     soar.onAddresses("GET /addresses", LIST_EMPTY);
     soar.onAddresses("POST /addresses", A + "addresses-409-other-integrations");
@@ -295,6 +401,135 @@ class SoarIntegrationBotInRecordedTest {
                     .path("response")
                     .path("body")))
         .isFalse();
+  }
+
+  static JsonNode readUnderEvents() {
+    return RecordedEvents.recording(A + "capabilities-addresses-read-under-events")
+        .path("response")
+        .path("body");
+  }
+
+  static tools.jackson.databind.node.ObjectNode outbound(JsonNode caps) {
+    for (JsonNode c : caps.path("capabilities")) {
+      if ("events.bot-outbound".equals(c.path("id").asString(""))) {
+        return (tools.jackson.databind.node.ObjectNode) c;
+      }
+    }
+    throw new AssertionError("no events.bot-outbound");
+  }
+
+  @Test
+  void anotherFeatureOfMessagesToItsAddressesDoesNotLetTheListBeRead() {
+    JsonNode caps = readUnderEvents();
+    outbound(caps).putArray("features").add("list-names").add("list-addresses-v2");
+    assertThat(Addresses.listReadable(caps)).isFalse();
+  }
+
+  @Test
+  void theFeatureOnAnotherCapabilityDoesNotCount() {
+    JsonNode caps = readUnderEvents();
+    outbound(caps).remove("features");
+    for (JsonNode c : caps.path("capabilities")) {
+      if ("events.group-messages".equals(c.path("id").asString(""))) {
+        ((tools.jackson.databind.node.ObjectNode) c).putArray("features").add("list-addresses");
+      }
+    }
+    assertThat(Addresses.listReadable(caps)).isFalse();
+  }
+
+  @Test
+  void theListReadableButFailingIsSaidAndTheNodeDoesNotStart() {
+    soar.capabilities = A + "capabilities-addresses-read-under-events";
+    soar.onAddresses("GET /addresses", A + "addresses-403-manage-off");
+    var r = start(host(config("on-call"), 0));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm)
+        .startsWith("Reading SOAR's list of addresses failed: ")
+        .contains("'Manage its addresses'")
+        .doesNotContain(FakeEvents.KEY);
+    SoarGroupInTest.quiet();
+    assertThat(soar.polls).isEmpty();
+  }
+
+  @Test
+  void aProbesAnswerIsKeptAMinute() throws Exception {
+    soar.capabilities = A + "capabilities-addresses-manage-off";
+    soar.then(A + "events-names-deactivated-still-own");
+    var h = host(config("ops-pager-test"), -1);
+    assertThat(Addresses.probe(h, soar.service(), "ops-pager-test")).isTrue();
+    assertThat(Addresses.probe(h, soar.service(), "ops-pager-test")).isTrue();
+    assertThat(soar.polls).hasSize(1);
+  }
+
+  @Test
+  void aProbeSoarFailsIsNotTakenForAnAddressThatIsNotOurs() {
+    soar.capabilities = A + "capabilities-addresses-manage-off";
+    soar.then("raw:500:{\"ok\":false,\"error\":\"database locked\"}");
+    var r = start(host(config("ops-pager-test"), 0));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm)
+        .startsWith("Asking SOAR about the address 'ops-pager-test' failed: ")
+        .isNotEqualTo(Addresses.askAdminWords("ops-pager-test"));
+  }
+
+  @Test
+  void aProbeWithAKeySoarRefusesIsNotTakenForAnAddressThatIsNotOurs() {
+    soar.capabilities = A + "capabilities-addresses-manage-off";
+    soar.then("raw:401:{\"ok\":false,\"error\":\"invalid integration key\"}");
+    var r = start(host(config("ops-pager-test"), 0));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm).doesNotContain("ask a SOAR admin to add the address");
+  }
+
+  @Test
+  void aReadListIsKeptForItsTimeAndAFailedReadOnlyForTheShorterOne() throws Exception {
+    Addresses.FOR = Duration.ofMillis(600).toNanos();
+    Addresses.FAILED_FOR = Duration.ofMillis(200).toNanos();
+    var h = host(config("ticket-intake"), -1);
+    var s = soar.service();
+    soar.onAddresses("GET /addresses", "raw:500:{\"ok\":false,\"error\":\"busy\"}", LIST_EMPTY);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> Addresses.list(h, s));
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> Addresses.list(h, s));
+    assertThat(soar.addressCalls).hasSize(1); // the failure kept
+    Thread.sleep(300);
+    Addresses.list(h, s); // past the failure's time: read again
+    assertThat(soar.addressCalls).hasSize(2);
+    Thread.sleep(300);
+    Addresses.list(h, s); // past the failure's time, inside the list's: kept
+    assertThat(soar.addressCalls).hasSize(2);
+    Thread.sleep(400);
+    Addresses.list(h, s); // past the list's time: read again
+    assertThat(soar.addressCalls).hasSize(3);
+  }
+
+  @Test
+  void theSameUnusedAddressesAreSaidOnce() {
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    var r = start(host(config("ticket-intake"), 2));
+    awaitLog(r, "used by no running node");
+    Addresses.look(soar.service());
+    Addresses.look(soar.service());
+    assertThat(r.host().logLines.stream().filter(l -> l.contains("used by no running node")).count())
+        .isEqualTo(1);
+    assertThat(r.host().statusTexts).containsExactly(
+        "Registered by Modcron, used by no running node: ops-pager-test");
+  }
+
+  @Test
+  void aSoarBeforeMessagesToAddressesRefusesTheNodeAndGroupInBesideStillRuns() {
+    soar.capabilities = "capabilities-with-disabled"; // 1.4.13-SNAPSHOT: events, no addresses
+    soar.then("events-one-group-message");
+    var g = startGroupIn(host(new SoarGroupIn.Config("soar", List.of(), false, false), 0));
+    var r = start(host(config("ticket-intake"), 0));
+    SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
+    assertThat(r.host().alarm)
+        .isEqualTo(
+            "This SOAR (1.4.13-SNAPSHOT) has no 'Messages to its addresses (events)': it needs"
+                + " 1.4.14 or later");
+    awaitScript();
+    assertThat(g.host().emitted).hasSize(1);
+    assertThat(g.host().alarm).isNull();
+    assertThat(soar.polls).noneMatch(q -> q.getOrDefault("types", "").contains("bot.outbound"));
   }
 
   @Test

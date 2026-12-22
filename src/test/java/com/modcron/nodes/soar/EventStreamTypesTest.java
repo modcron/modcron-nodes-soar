@@ -36,6 +36,21 @@ class EventStreamTypesTest {
   }
 
   @Test
+  void aGroupAndATableOfTheSameNameAreToldApartBySoarsWords() {
+    var both =
+        new EventStream.Ask(
+            Set.of(EventStream.TYPE, EventStream.RECORD), Set.of("orders"), Set.of("orders"), null);
+    assertThat(EventStream.unknownPerType(both, Set.of("orders"), "no group 'orders'"))
+        .isEqualTo(Map.of(EventStream.TYPE, Set.of("orders")));
+    assertThat(EventStream.unknownPerType(both, Set.of("orders"), "No group 'orders'"))
+        .isEqualTo(Map.of(EventStream.TYPE, Set.of("orders")));
+    assertThat(EventStream.unknownPerType(both, Set.of("orders"), "no table 'orders'"))
+        .isEqualTo(Map.of(EventStream.RECORD, Set.of("orders")));
+    assertThat(EventStream.unknownPerType(both, Set.of("orders"), "no view 'orders:Open'"))
+        .isEqualTo(Map.of(EventStream.RECORD, Set.of("orders")));
+  }
+
+  @Test
   void eachEventCapabilityNamesItsType() {
     assertThat(EventStream.typeOf("events.group-messages")).isEqualTo(EventStream.TYPE);
     assertThat(EventStream.typeOf("events.datatables")).isEqualTo(EventStream.RECORD);

@@ -180,7 +180,7 @@ public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Co
 
     @Override
     protected String firstVersion() {
-      return FIRST_VERSION;
+      return SoarIntegrationBotIn.FIRST_VERSION; // not EventReader's, which a bare name would be
     }
 
     @Override
