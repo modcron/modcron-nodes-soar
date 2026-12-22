@@ -824,6 +824,36 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(soar.polls).isEmpty();
   }
 
+  @Test
+  void onlyMessagesToTheAddressComeEvenWhenAnotherEventCarriesItsName() {
+    // Made up: a page holding an event of another type whose name is the address.
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    soar.then(
+        "raw:200:{\"ok\":true,\"cursor\":4,\"events\":["
+            + "{\"id\":3,\"type\":\"group.message\",\"name\":\"ticket-intake\","
+            + "\"group\":\"g-1\",\"text\":\"not for the node\",\"attachments\":[]},"
+            + "{\"id\":4,\"type\":\"bot.outbound\",\"name\":\"ticket-intake\","
+            + "\"bot\":\"helper-bot\",\"text\":\"for the node\",\"attachments\":[],"
+            + "\"messageId\":\"m4\",\"seq\":4,\"at\":\"2026-12-21T10:00:00Z\"}]}");
+    var r = start(host(config("ticket-intake"), 2));
+    awaitScript();
+    assertThat(r.host().emitted).hasSize(1);
+    assertThat(payload(r, 0).path("text").asString()).isEqualTo("for the node");
+    assertThat(place(r).path("lastId").asLong()).isEqualTo(4);
+  }
+
+  @Test
+  void aNodeStoppedBeforeItsStartCheckRanDoesNotTakeTheAddress() {
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    var h = host(config("ticket-intake"), 0);
+    var reader = new SoarIntegrationBotIn().new Reader(h);
+    reader.service = soar.service();
+    reader.left();
+    assertThat(reader.admit()).isFalse();
+    assertThat(Addresses.used(soar.service())).isEmpty();
+    assertThat(soar.addressCalls).isEmpty();
+  }
+
   // ---- addresses no running node uses ----
 
   @Test
@@ -901,6 +931,12 @@ class SoarIntegrationBotInRecordedTest {
                 + " 'ticket-intake': only the first to start runs.",
             "The description is at most 300 characters.");
     assertThat(n.validate(new SoarIntegrationBotIn.Config("soar", "pager", null), draft)).isEmpty();
+    // The same address with another service is no duplicate; with this one it is a warning.
+    assertThat(n.validate(new SoarIntegrationBotIn.Config("soar-test", "ticket-intake", null), draft))
+        .isEmpty();
+    assertThat(n.validate(new SoarIntegrationBotIn.Config(" soar ", "ticket-intake", null), draft))
+        .extracting(com.modcron.node.Problem::severity)
+        .containsExactly(com.modcron.node.Severity.WARNING);
     var alone = new TestDraft(List.of());
     for (String a : AddressesTest.GOOD) {
       assertThat(n.validate(new SoarIntegrationBotIn.Config("soar", a, null), alone)).as(a).isEmpty();
