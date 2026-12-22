@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?after=8&wait=30",
+    "headers": {
+      "Authorization": "Bearer mck_\u2026"
+    }
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": false,
+      "error": "too many open event polls",
+      "limit": 16
+    }
+  }
+}

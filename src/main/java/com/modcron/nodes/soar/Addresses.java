@@ -626,7 +626,7 @@ final class Addresses {
         if (!words.isEmpty()) {
           h.log().info(words);
         }
-        StatusLine.show(h, statusWords(words));
+        StatusLine.note(h, statusWords(words));
       } catch (RuntimeException gone) {
         // the node stopped meanwhile
       }

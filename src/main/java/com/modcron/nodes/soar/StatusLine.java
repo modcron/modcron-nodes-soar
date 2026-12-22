@@ -44,6 +44,36 @@ final class StatusLine {
     return method;
   }
 
+  /** What a node says about itself and, apart from it, what a note says: the note shows first. */
+  private static final java.util.Map<NodeHost<?>, String[]> WORDS =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  /** The event node's own state ("Starting…", "Listening"; null: none): shown unless a note is. */
+  static void state(NodeHost<?> host, String words) {
+    set(host, 0, words);
+  }
+
+  /** A note that shows instead of the state while there is one (null: the state shows again). */
+  static void note(NodeHost<?> host, String words) {
+    set(host, 1, words);
+  }
+
+  /** The node stopped: neither its state nor a note stays. */
+  static void clear(NodeHost<?> host) {
+    WORDS.remove(host);
+    show(host, null);
+  }
+
+  private static void set(NodeHost<?> host, int which, String words) {
+    String shown;
+    synchronized (WORDS) {
+      String[] w = WORDS.computeIfAbsent(host, h -> new String[2]);
+      w[which] = words;
+      shown = w[1] != null ? w[1] : w[0];
+    }
+    show(host, shown);
+  }
+
   /** Tests only: looks the method up again. */
   static void forget() {
     looked = false;

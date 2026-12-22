@@ -544,8 +544,12 @@ class SoarGroupInTest {
     quiet();
     assertThat(texts(x)).containsExactly("for x");
     assertThat(texts(ops)).containsExactly("for ops");
-    assertThat(soar.mostOpen.get()).isEqualTo(1);
+    // The poll held when the second node joined is ended by it; its end at SOAR lasts until its
+    // wait is up, so two are open for a moment, never two for two nodes.
+    assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
     assertThat(soar.polls.getLast().get("groups")).isEqualTo("g-1,g-2");
+    assertThat(soar.polls.stream().filter(q -> q.containsKey("after")))
+        .noneMatch(q -> "g-2".equals(q.get("groups")));
   }
 
   @Test

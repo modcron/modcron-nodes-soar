@@ -1,0 +1,730 @@
+package com.modcron.nodes.soar;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Context;
+import com.modcron.node.Message;
+import com.modcron.testing.NodeHarness;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * A node that starts while the shared poll of its service is held at SOAR (30 s in production,
+ * 20 s here) starts listening at once: its place "from now" is saved within a few seconds, and a
+ * message posted after that reaches it. The node that was already polling, with a saved place,
+ * loses nothing and gets nothing twice. One test per event node, each in a real engine.
+ */
+class FreshMemberStartsAtOnceTest {
+  /** Far more than the time a start may take, far less than the hold. */
+  static final Duration AT_ONCE = Duration.ofSeconds(5);
+
+  FakeEvents soar;
+  NodeHarness h;
+  EventStreamUnknownEntriesTest.Fake early;
+  EventStream stream;
+
+  @BeforeEach
+  void up() throws Exception {
+    soar = new FakeEvents();
+    soar.datatablesOn = true;
+    soar.adminAddress("other-address", true);
+    EventStream.waitSeconds = 20;
+    EventStream.testWait = Duration.ofMillis(50);
+    EventReader.testWait = Duration.ofMillis(50);
+    Integration.Shared.forget();
+    Addresses.forget();
+  }
+
+  @AfterEach
+  void down() {
+    EventStream.waitSeconds = 30;
+    if (h != null) {
+      h.close();
+    }
+    if (early != null && stream != null) {
+      stream.leave(early);
+    }
+    soar.close();
+    EventStream.waitSeconds = 30;
+    EventStream.testWait = null;
+    EventReader.testWait = null;
+    SoarGroupInTest.await(() -> EventStream.running() == 0, "the shared poll ended");
+  }
+
+  /** A node of another kind that polls from a saved place, and is held at SOAR. */
+  void earlyMemberPolling(String type, Set<String> entries) {
+    var host =
+        new TestHost<SoarIntegrationDatatableIn.Config>(
+            new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    host.services.put("soar", soar.service());
+    early = new EventStreamUnknownEntriesTest.Fake(host, type, entries, true, soar.current());
+    stream = EventStream.join(soar.service(), early, true);
+    within(
+        Duration.ofSeconds(5),
+        () -> soar.polls.stream().anyMatch(q -> q.containsKey("after")) && soar.open.get() == 1,
+        "the early member's poll held at SOAR");
+  }
+
+  static void within(Duration d, BooleanSupplier ok, String what) {
+    long end = System.nanoTime() + d.toNanos();
+    while (!ok.getAsBoolean()) {
+      if (System.nanoTime() > end) {
+        throw new AssertionError("Not within " + d.toSeconds() + " s: " + what);
+      }
+      try {
+        Thread.sleep(10);
+      } catch (InterruptedException e) {
+        throw new AssertionError(e);
+      }
+    }
+  }
+
+  void placeSavedAtOnce() {
+    within(
+        AT_ONCE,
+        () -> h.context(Context.Level.NODE).get(EventReader.PLACE_KEY) != null,
+        "the new node's place saved (it waited for the poll that was held)");
+  }
+
+  String next() {
+    Message m = h.next("out", AT_ONCE);
+    return m.payload().path("text").asString();
+  }
+
+  List<Long> ids(EventStreamUnknownEntriesTest.Fake m) {
+    List<Long> ids = new ArrayList<>();
+    for (EventStream.Page p : m.offered) {
+      for (JsonNode e : p.events()) {
+        ids.add(EventStream.idOf(e));
+      }
+    }
+    return ids;
+  }
+
+  @Test
+  void aGroupInStartedDuringAHeldPollGetsAMessagePostedAfterItsPlaceIsSet() {
+    earlyMemberPolling(EventStream.RECORD, Set.of("orders"));
+    h =
+        NodeHarness.of(SoarGroupIn.class)
+            .config(Map.of("service", "soar"))
+            .service("soar", soar.service())
+            .start();
+    placeSavedAtOnce();
+    soar.post("g-1", "anna", "after");
+    assertThat(next()).isEqualTo("after");
+    h.expectNothing(Duration.ofMillis(300));
+  }
+
+  @Test
+  void aDatatableInStartedDuringAHeldPollGetsAChangeMadeAfterItsPlaceIsSet() {
+    earlyMemberPolling(EventStream.TYPE, null);
+    h =
+        NodeHarness.of(SoarIntegrationDatatableIn.class)
+            .config(Map.of("service", "soar", "table", "orders"))
+            .service("soar", soar.service())
+            .start();
+    placeSavedAtOnce();
+    soar.record("orders", "inserted");
+    Message m = h.next("out", AT_ONCE);
+    assertThat(m.payload().path("table").asString()).isEqualTo("orders");
+    assertThat(m.payload().path("change").asString()).isEqualTo("inserted");
+    h.expectNothing(Duration.ofMillis(300));
+  }
+
+  @Test
+  void aBotInStartedDuringAHeldPollGetsAMessageSentAfterItsPlaceIsSet() {
+    earlyMemberPolling(EventStream.TYPE, null);
+    h =
+        NodeHarness.of(SoarIntegrationBotIn.class)
+            .config(Map.of("service", "soar", "address", "ticket-intake"))
+            .service("soar", soar.service())
+            .start();
+    placeSavedAtOnce();
+    soar.botSend("ticket-intake", "helper-bot", "after");
+    assertThat(next()).isEqualTo("after");
+    h.expectNothing(Duration.ofMillis(300));
+  }
+
+  @Test
+  void theMemberAlreadyPollingFromASavedPlaceKeepsItExactlyWhenAFreshOneJoins() {
+    earlyMemberPolling(EventStream.TYPE, null);
+    long one = soar.post("g-1", "anna", "one, for the early node");
+    within(AT_ONCE, () -> ids(early).contains(one), "the early node got the first message");
+    var placeBefore = early.position;
+    assertThat(placeBefore.lastId()).isEqualTo(one);
+
+    h =
+        NodeHarness.of(SoarGroupIn.class)
+            .config(Map.of("service", "soar"))
+            .service("soar", soar.service())
+            .start();
+    placeSavedAtOnce();
+    long two = soar.post("g-1", "anna", "two, for both");
+    assertThat(next()).isEqualTo("two, for both");
+    within(AT_ONCE, () -> ids(early).contains(two), "the early node got the second message");
+    h.expectNothing(Duration.ofMillis(300));
+
+    assertThat(ids(early)).containsExactly(one, two);
+  }
+
+  /** A Group In on a stand-in host, started while the early member's poll is held. */
+  TestHost<SoarGroupIn.Config> startGroupIn(boolean withSavedPlace, SoarGroupIn node) {
+    var host = new TestHost<>(new SoarGroupIn.Config("soar", List.of(), false, false));
+    host.services.put("soar", soar.service());
+    if (withSavedPlace) {
+      host.context(Context.Level.NODE)
+          .set(
+              EventReader.PLACE_KEY,
+              Json.MAPPER.readTree(
+                  "{\"v\":1,\"soar\":\"" + soar.base() + FakeEvents.API + "\",\"after\":"
+                      + soar.current() + ",\"lastId\":" + soar.current() + "}"));
+    }
+    node.start(host);
+    return host;
+  }
+
+  @Test
+  void aNewNodeShowsStartingThenListeningAtOnceAndLogsItsPlace() {
+    earlyMemberPolling(EventStream.RECORD, Set.of("orders"));
+    var node = new SoarGroupIn();
+    var host = startGroupIn(false, node);
+    try {
+      assertThat(host.statusTexts).startsWith("Starting…");
+      within(AT_ONCE, () -> host.statusTexts.contains("Listening"), "the status Listening");
+      assertThat(host.statusTexts).containsExactly("Starting…", "Listening");
+      assertThat(host.logLines).anyMatch(l -> l.contains("Listening to every group from now"));
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  @Test
+  void aNodeWithASavedPlaceShowsListeningWithoutWaitingForAPlace() {
+    earlyMemberPolling(EventStream.RECORD, Set.of("orders"));
+    var node = new SoarGroupIn();
+    var host = startGroupIn(true, node);
+    try {
+      within(AT_ONCE, () -> host.statusTexts.contains("Listening"), "the status Listening");
+      assertThat(host.statusTexts).containsExactly("Starting…", "Listening");
+      assertThat(host.logLines).noneMatch(l -> l.contains("from now"));
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  @Test
+  void theHeldPollThatAFreshNodeEndsStillHoldsItsSlotAtSoarSoTwoPollsAreOpen() {
+    earlyMemberPolling(EventStream.TYPE, null);
+    var node = new SoarGroupIn();
+    var host = startGroupIn(false, node);
+    try {
+      within(AT_ONCE, () -> host.statusTexts.contains("Listening"), "the status Listening");
+      within(
+          AT_ONCE,
+          () -> soar.polls.stream().filter(q -> q.containsKey("after")).count() >= 2,
+          "the poll after the ending");
+      assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
+      assertThat(stream.endedPolls()).isEqualTo(1);
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  @Test
+  void aSecondNodeInTheSameWaitDoesNotEndThePollAndListensWhenItReturns() throws Exception {
+    EventStream.waitSeconds = 3;
+    earlyMemberPolling(EventStream.TYPE, null);
+    var first = new SoarGroupIn();
+    var firstHost = startGroupIn(false, first);
+    var second = new SoarGroupIn();
+    TestHost<SoarGroupIn.Config> secondHost = null;
+    try {
+      within(AT_ONCE, () -> firstHost.statusTexts.contains("Listening"), "the first Listening");
+      Thread.sleep(500);
+      secondHost = startGroupIn(false, second);
+      var sh = secondHost;
+      Thread.sleep(1000);
+      assertThat(sh.statusTexts).containsExactly("Starting…");
+      assertThat(stream.endedPolls()).as("the one ending of this wait").isEqualTo(1);
+      within(
+          Duration.ofSeconds(5),
+          () -> sh.statusTexts.contains("Listening"),
+          "the second node listening when the running poll returns");
+      assertThat(stream.endedPolls()).isEqualTo(1);
+      assertThat(soar.mostOpen.get()).as("polls open at SOAR").isLessThanOrEqualTo(2);
+      assertThat(soar.tooMany.get()).isZero();
+    } finally {
+      first.stop(firstHost);
+      if (secondHost != null) {
+        second.stop(secondHost);
+      }
+    }
+  }
+
+  @Test
+  void twentyNodesStartedOneAfterAnotherEachListenWithinOneWaitOfItsStartAndNoMoreThanTwoPollsAreOpen()
+      throws InterruptedException {
+    EventStream.waitSeconds = 3;
+    List<SoarGroupIn> nodes = new ArrayList<>();
+    List<TestHost<SoarGroupIn.Config>> hosts = new ArrayList<>();
+    try {
+      for (int i = 0; i < 20; i++) {
+        var node = new SoarGroupIn();
+        nodes.add(node);
+        var host = startGroupIn(false, node);
+        hosts.add(host);
+        // The first start ends the poll held for the node before it (once in the wait); the
+        // others wait for the poll that runs, at most its wait.
+        within(
+            i < 2 ? Duration.ofMillis(1500) : Duration.ofMillis(4500),
+            () -> host.logLines.stream().anyMatch(l -> l.contains("from now")),
+            "node " + hosts.size() + " logs Listening … from now");
+        Thread.sleep(300);
+      }
+      assertThat(soar.mostOpen.get()).as("polls open at SOAR at once").isLessThanOrEqualTo(2);
+      assertThat(soar.tooMany.get()).as("polls SOAR refused (429)").isZero();
+      assertThat(soar.mostOpen.get()).as("polls open at SOAR at once").isLessThanOrEqualTo(2);
+    } finally {
+      for (int i = 0; i < nodes.size(); i++) {
+        nodes.get(i).stop(hosts.get(i));
+      }
+    }
+  }
+
+  @Test
+  void tenNodesStartedAtTheSameTimeEndTheHeldPollOnceNotTenTimes() {
+    earlyMemberPolling(EventStream.TYPE, null);
+    int heldBefore = (int) soar.polls.stream().filter(q -> q.containsKey("after")).count();
+    List<SoarGroupIn> nodes = new ArrayList<>();
+    List<TestHost<SoarGroupIn.Config>> hosts = new ArrayList<>();
+    try {
+      for (int i = 0; i < 10; i++) {
+        var node = new SoarGroupIn();
+        nodes.add(node);
+        hosts.add(startGroupIn(false, node));
+      }
+      within(
+          Duration.ofMillis(1500),
+          () -> hosts.stream().allMatch(h -> h.logLines.stream().anyMatch(l -> l.contains("from now"))),
+          "all 10 nodes log Listening … from now");
+      Thread.sleep(500);
+      long held = soar.polls.stream().filter(q -> q.containsKey("after")).count() - heldBefore;
+      assertThat(held).as("polls held after the ten started: one new, at most one more").isLessThanOrEqualTo(2);
+      assertThat(stream.endedPolls()).as("held polls ended for ten fresh nodes").isEqualTo(1);
+      assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
+    } catch (InterruptedException e) {
+      throw new AssertionError(e);
+    } finally {
+      for (int i = 0; i < nodes.size(); i++) {
+        nodes.get(i).stop(hosts.get(i));
+      }
+    }
+  }
+
+  @Test
+  void aNodeThatCannotListenDoesNotShowStartingNextToItsAlarm() {
+    soar.version = "1.4.12";
+    soar.knowsEvents = false;
+    var node = new SoarGroupIn();
+    var host = startGroupIn(false, node);
+    try {
+      within(AT_ONCE, () -> host.alarm != null, "the alarm");
+      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      assertThat(host.statusTexts).doesNotContain("Listening");
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  @Test
+  void aBotInWhoseAddressIsRefusedDoesNotShowStartingNextToItsAlarm() {
+    soar.taken.add("ticket-intake");
+    var host =
+        new TestHost<>(new SoarIntegrationBotIn.Config("soar", "ticket-intake", null));
+    host.services.put("soar", soar.service());
+    var node = new SoarIntegrationBotIn();
+    node.start(host);
+    try {
+      within(AT_ONCE, () -> host.alarm != null, "the alarm");
+      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      assertThat(host.statusTexts).doesNotContain("Listening");
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  @Test
+  void aNodeWhoseCapabilityIsSwitchedOffInSoarDoesNotShowStartingNextToItsAlarm() {
+    soar.saysDisabled = true;
+    soar.capabilityOn = false;
+    var node = new SoarGroupIn();
+    var host = startGroupIn(false, node);
+    try {
+      within(AT_ONCE, () -> host.alarm != null, "the alarm");
+      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      assertThat(host.statusTexts).doesNotContain("Listening");
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  @Test
+  void aStoppedNodeHasNoStatusLeft() {
+    earlyMemberPolling(EventStream.TYPE, null);
+    var node = new SoarGroupIn();
+    var host = startGroupIn(false, node);
+    within(AT_ONCE, () -> host.statusTexts.contains("Listening"), "the status Listening");
+    node.stop(host);
+    assertThat(host.statusTexts).containsExactly("Starting…", "Listening", "(cleared)");
+  }
+
+  @Test
+  void aMemberSteppingBackInBehindThePollAndAFreshNodeInTheSameWaitEndItOnce() throws Exception {
+    EventStream.waitSeconds = 3;
+    earlyMemberPolling(EventStream.TYPE, null);
+    var host =
+        new TestHost<SoarIntegrationDatatableIn.Config>(
+            new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    host.services.put("soar", soar.service());
+    var behind =
+        new EventStreamUnknownEntriesTest.Fake(host, EventStream.TYPE, null, false, soar.current());
+    EventStream.join(soar.service(), behind, true);
+    var node = new SoarGroupIn();
+    TestHost<SoarGroupIn.Config> nodeHost = null;
+    try {
+      behind.position = new EventStream.Position(Json.MAPPER.getNodeFactory().numberNode(1L), 1L);
+      behind.ready = true;
+      stream.nudge(behind);
+      within(AT_ONCE, () -> stream.endedPolls() == 1, "the poll ended for the member behind");
+      nodeHost = startGroupIn(false, node);
+      var nh = nodeHost;
+      Thread.sleep(1000);
+      assertThat(stream.endedPolls()).as("one ending in this wait").isEqualTo(1);
+      assertThat(nh.statusTexts).containsExactly("Starting…");
+      within(Duration.ofSeconds(5), () -> nh.statusTexts.contains("Listening"), "Listening");
+      assertThat(stream.endedPolls()).isEqualTo(1);
+      assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
+      assertThat(soar.tooMany.get()).isZero();
+    } finally {
+      stream.leave(behind);
+      if (nodeHost != null) {
+        node.stop(nodeHost);
+      }
+    }
+  }
+
+  /** The saved place exactly as 0.8.0 wrote it (shape version 1): read by this version. */
+  @Test
+  void aPlaceSavedByVersion080LosesNoMessageAndRepeatsNone() {
+    EventStream.waitSeconds = 3;
+    earlyMemberPolling(EventStream.TYPE, null);
+    long before = soar.current();
+    long one = soar.post("g-1", "anna", "one");
+    long two = soar.post("g-1", "anna", "two");
+    var host = new TestHost<>(new SoarGroupIn.Config("soar", List.of(), false, false));
+    host.services.put("soar", soar.service());
+    host.context(Context.Level.NODE)
+        .set(
+            EventReader.PLACE_KEY,
+            Json.MAPPER.readTree(
+                "{\"v\":1,\"soar\":\"" + soar.base() + FakeEvents.API + "\",\"after\":"
+                    + before + ",\"lastId\":" + before + "}"));
+    var node = new SoarGroupIn();
+    node.start(host);
+    try {
+      within(AT_ONCE, () -> host.emitted.size() == 2, "the two messages posted while it was off");
+      long three = soar.post("g-1", "anna", "three");
+      within(AT_ONCE, () -> host.emitted.size() == 3, "the message posted after");
+      within(
+          AT_ONCE,
+          () -> host.context(Context.Level.NODE).get(EventReader.PLACE_KEY).path("lastId").asLong() == three,
+          "the place moved on");
+      List<String> texts = new ArrayList<>();
+      for (Object[] e : host.emitted) {
+        texts.add(((Message) e[1]).payload().path("text").asString());
+      }
+      assertThat(texts).containsExactly("one", "two", "three");
+      assertThat(host.logLines).noneMatch(l -> l.contains("from now"));
+      assertThat(one).isLessThan(two);
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  /** A member without a place, as a node of a new deploy is. */
+  EventStreamUnknownEntriesTest.Fake freshMember() {
+    var host =
+        new TestHost<SoarIntegrationDatatableIn.Config>(
+            new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    host.services.put("soar", soar.service());
+    var m = new EventStreamUnknownEntriesTest.Fake(host, EventStream.TYPE, null, true, 0);
+    m.position = EventStream.Position.FRESH;
+    return m;
+  }
+
+  @Test
+  void twoNodesOfOneDeployStartingAMomentApartAreGivenTheirPlaceTogetherAndSpendNoEnding()
+      throws Exception {
+    // A first stream, so the classes and the connection to the stand-in are warm: the second
+    // node's join then meets the first one's poll, as in a real deploy.
+    var warm = freshMember();
+    var w = EventStream.join(soar.service(), warm, true);
+    within(Duration.ofSeconds(5), () -> !warm.position.fresh(), "the warm-up node has its place");
+    w.leave(warm);
+    SoarGroupInTest.await(() -> EventStream.running() == 0, "the warm-up stream ended");
+    var a = freshMember();
+    var b = freshMember();
+    var c = freshMember();
+    var s = EventStream.join(soar.service(), a, true);
+    try {
+      Thread.sleep(100);
+      EventStream.join(soar.service(), b, true);
+      within(
+          Duration.ofMillis(1500),
+          () -> !a.position.fresh() && !b.position.fresh(),
+          "both nodes of the deploy have their place");
+      assertThat(s.endedPolls()).as("no ending spent").isZero();
+      // A node that comes a few seconds later, in the same wait, still ends the held poll.
+      Thread.sleep(2000);
+      EventStream.join(soar.service(), c, true);
+      within(Duration.ofMillis(1500), () -> !c.position.fresh(), "the later node has its place");
+      assertThat(s.endedPolls()).isEqualTo(1);
+    } finally {
+      s.leave(a);
+      s.leave(b);
+      s.leave(c);
+    }
+  }
+
+  @Test
+  void twoFreshNodesAMomentApartWhilePollIsHeldAreGivenTheirPlaceByOneEnding() throws Exception {
+    earlyMemberPolling(EventStream.TYPE, null);
+    var a = freshMember();
+    var b = freshMember();
+    try {
+      long t0 = System.nanoTime();
+      EventStream.join(soar.service(), a, true);
+      Thread.sleep(100);
+      EventStream.join(soar.service(), b, true);
+      within(Duration.ofMillis(1500), () -> stream.endedPolls() == 1, "the one ending");
+      assertThat(Duration.ofNanos(System.nanoTime() - t0))
+          .as("the poll is ended when the window is over, not at the first join")
+          .isGreaterThanOrEqualTo(Duration.ofMillis(240));
+      within(
+          Duration.ofMillis(1500),
+          () -> !a.position.fresh() && !b.position.fresh(),
+          "both nodes have their place");
+      assertThat(stream.endedPolls()).isEqualTo(1);
+    } finally {
+      stream.leave(a);
+      stream.leave(b);
+    }
+  }
+
+  @Test
+  void aMemberWithASavedPlaceThatTheHeldPollServesEndsNothing() throws Exception {
+    earlyMemberPolling(EventStream.TYPE, null);
+    var host =
+        new TestHost<SoarIntegrationDatatableIn.Config>(
+            new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    host.services.put("soar", soar.service());
+    var saved =
+        new EventStreamUnknownEntriesTest.Fake(host, EventStream.TYPE, null, true, soar.current());
+    EventStream.join(soar.service(), saved, true);
+    try {
+      Thread.sleep(600);
+      assertThat(stream.endedPolls()).isZero();
+      assertThat(soar.mostOpen.get()).isEqualTo(1);
+    } finally {
+      stream.leave(saved);
+    }
+  }
+
+  @Test
+  void aFreshNodeThatLeavesWithinTheWindowEndsNothing() throws Exception {
+    earlyMemberPolling(EventStream.TYPE, null);
+    var a = freshMember();
+    EventStream.join(soar.service(), a, true);
+    Thread.sleep(50);
+    stream.leave(a);
+    Thread.sleep(700);
+    assertThat(stream.endedPolls()).isZero();
+    assertThat(soar.mostOpen.get()).isEqualTo(1);
+  }
+
+  @Test
+  void aMemberSteppingBackInAfterAFreshNodesEndingInTheSameWaitEndsNothing() throws Exception {
+    EventStream.waitSeconds = 3;
+    earlyMemberPolling(EventStream.TYPE, null);
+    var fresh = freshMember();
+    var host =
+        new TestHost<SoarIntegrationDatatableIn.Config>(
+            new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    host.services.put("soar", soar.service());
+    var behind =
+        new EventStreamUnknownEntriesTest.Fake(host, EventStream.TYPE, null, false, soar.current());
+    EventStream.join(soar.service(), behind, true);
+    EventStream.join(soar.service(), fresh, true);
+    try {
+      within(AT_ONCE, () -> stream.endedPolls() == 1, "the ending for the fresh node");
+      int polls = (int) soar.polls.stream().filter(q -> q.containsKey("after")).count();
+      within(
+          AT_ONCE,
+          () -> soar.polls.stream().filter(q -> q.containsKey("after")).count() > polls,
+          "the poll after the ending is held at SOAR");
+      Thread.sleep(100);
+      behind.position = new EventStream.Position(Json.MAPPER.getNodeFactory().numberNode(1L), 1L);
+      behind.ready = true;
+      stream.nudge(behind);
+      Thread.sleep(700);
+      assertThat(stream.endedPolls()).as("the one ending of this wait was spent").isEqualTo(1);
+      assertThat(soar.mostOpen.get()).as("polls held at SOAR").isLessThanOrEqualTo(2);
+    } finally {
+      stream.leave(behind);
+      stream.leave(fresh);
+    }
+  }
+
+  @Test
+  void anEndingIsSpentForTheWholeWaitAndAvailableAgainAfterIt() throws Exception {
+    EventStream.waitSeconds = 3;
+    earlyMemberPolling(EventStream.TYPE, null);
+    var host =
+        new TestHost<SoarIntegrationDatatableIn.Config>(
+            new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    host.services.put("soar", soar.service());
+    var behind =
+        new EventStreamUnknownEntriesTest.Fake(host, EventStream.TYPE, null, true, soar.current());
+    EventStream.join(soar.service(), behind, true);
+    var fresh = freshMember();
+    var later = freshMember();
+    try {
+      EventStream.join(soar.service(), fresh, true);
+      within(AT_ONCE, () -> stream.endedPolls() == 1, "the ending for the fresh node");
+      long ended = System.nanoTime();
+      Thread.sleep(1500 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
+      behind.position = new EventStream.Position(Json.MAPPER.getNodeFactory().numberNode(1L), 1L);
+      stream.nudge(behind);
+      Thread.sleep(300);
+      assertThat(stream.endedPolls()).as("1.5 s after the ending, inside the wait").isEqualTo(1);
+      assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
+      Thread.sleep(3300 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
+      EventStream.join(soar.service(), later, true);
+      within(AT_ONCE, () -> stream.endedPolls() == 2, "an ending again once the wait is over");
+    } finally {
+      stream.leave(behind);
+      stream.leave(fresh);
+      stream.leave(later);
+    }
+  }
+
+  @Test
+  void aNodeWhoseCapabilitiesCannotBeReadDoesNotStandAtStartingNextToItsAlarm() {
+    soar.capabilitiesFail = true;
+    var node = new SoarGroupIn();
+    var host = startGroupIn(false, node);
+    try {
+      within(AT_ONCE, () -> host.alarm != null, "the alarm");
+      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      assertThat(host.statusTexts.subList(0, 2)).containsExactly("Starting…", "(cleared)");
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  long fromNowCalls() {
+    return soar.polls.stream().filter(q -> !q.containsKey("after")).count();
+  }
+
+  @Test
+  void nodesStartingEvery150MillisecondsDoNotKeepTheFirstOneWaiting() throws Exception {
+    EventStream.waitSeconds = 3;
+    List<EventStreamUnknownEntriesTest.Fake> all = new ArrayList<>();
+    try {
+      long first = System.nanoTime();
+      long placedAfterMs = -1;
+      for (int i = 0; i < 14; i++) {
+        var m = freshMember();
+        all.add(m);
+        stream = EventStream.join(soar.service(), m, true);
+        Thread.sleep(150);
+        if (placedAfterMs < 0 && !all.getFirst().position.fresh()) {
+          placedAfterMs = (System.nanoTime() - first) / 1_000_000;
+        }
+      }
+      // The window runs from the first join (250 ms), not from the last: the first node has its
+      // place long before the nodes have all started (2 s).
+      assertThat(placedAfterMs).as("ms until the first node had its place").isBetween(1L, 800L);
+    } finally {
+      for (var m : all) {
+        stream.leave(m);
+      }
+    }
+  }
+
+  @Test
+  void aSecondWaveOfNodesOnAnIdleStreamGetsItsWindowAgain() throws Exception {
+    EventStream.waitSeconds = 1;
+    var host =
+        new TestHost<SoarIntegrationDatatableIn.Config>(
+            new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    host.services.put("soar", soar.service());
+    // A member that is not ready keeps the stream alive and idle (nothing to poll for).
+    var keeper =
+        new EventStreamUnknownEntriesTest.Fake(host, EventStream.TYPE, null, false, soar.current());
+    stream = EventStream.join(soar.service(), keeper, true);
+    var a = freshMember();
+    var b = freshMember();
+    var c = freshMember();
+    var d = freshMember();
+    try {
+      EventStream.join(soar.service(), a, true);
+      Thread.sleep(100);
+      EventStream.join(soar.service(), b, true);
+      within(Duration.ofMillis(1500), () -> !a.position.fresh() && !b.position.fresh(), "wave 1");
+      stream.leave(a);
+      stream.leave(b);
+      Thread.sleep(1600); // the poll the two held ends, and the stream is idle again
+      assertThat(fromNowCalls()).as("one call for the first wave").isEqualTo(1);
+      long t0 = System.nanoTime();
+      EventStream.join(soar.service(), c, true);
+      Thread.sleep(100);
+      EventStream.join(soar.service(), d, true);
+      within(Duration.ofMillis(1500), () -> !c.position.fresh() && !d.position.fresh(), "wave 2");
+      assertThat(Duration.ofNanos(System.nanoTime() - t0))
+          .as("the second wave waited for its own window")
+          .isGreaterThanOrEqualTo(Duration.ofMillis(240));
+      Thread.sleep(300);
+      assertThat(fromNowCalls()).as("one call for each wave").isEqualTo(2);
+    } finally {
+      stream.leave(keeper);
+      stream.leave(c);
+      stream.leave(d);
+    }
+  }
+
+  @Test
+  void twoNodesAMomentApartAreGivenTheirPlaceByOneFromNowCall() throws Exception {
+    var a = freshMember();
+    var b = freshMember();
+    stream = EventStream.join(soar.service(), a, true);
+    try {
+      Thread.sleep(100);
+      EventStream.join(soar.service(), b, true);
+      within(Duration.ofMillis(1500), () -> !a.position.fresh() && !b.position.fresh(), "both");
+      Thread.sleep(300);
+      assertThat(fromNowCalls()).as("calls without a place to poll from").isEqualTo(1);
+    } finally {
+      stream.leave(a);
+      stream.leave(b);
+    }
+  }
+}

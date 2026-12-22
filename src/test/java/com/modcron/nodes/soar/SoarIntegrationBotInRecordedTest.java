@@ -511,8 +511,9 @@ class SoarIntegrationBotInRecordedTest {
     Addresses.look(soar.service());
     assertThat(r.host().logLines.stream().filter(l -> l.contains("used by no running node")).count())
         .isEqualTo(1);
-    assertThat(r.host().statusTexts).containsExactly(
-        "Registered by Modcron, used by no running node: ops-pager-test");
+    assertThat(r.host().statusTexts)
+        .containsExactly(
+            "Starting…", "Listening", "Registered by Modcron, used by no running node: ops-pager-test");
   }
 
   @Test
@@ -551,10 +552,12 @@ class SoarIntegrationBotInRecordedTest {
     TestHost<SoarIntegrationBotIn.Config> hb = host(config("ops-pager-test"), 2);
     hb.info = new NodeInfo("n2", "Pager", "soar-integration-bot-in", "f2", "Pager flow", "ns1", "Namespace");
     start(hb);
-    SoarGroupInTest.await(() -> a.host().statusTexts.size() == 2, "the status line cleared");
+    SoarGroupInTest.await(() -> a.host().statusTexts.size() == 4, "the status line cleared");
     assertThat(a.host().statusTexts)
-        .containsExactly("Registered by Modcron, used by no running node: ops-pager-test", "(cleared)");
-    assertThat(hb.statusTexts).containsExactly("(cleared)");
+        .containsExactly(
+            "Starting…", "Listening",
+            "Registered by Modcron, used by no running node: ops-pager-test", "Listening");
+    assertThat(hb.statusTexts).contains("Listening").doesNotContain("(cleared)");
     assertThat(a.host().logLines).noneMatch(l -> l.strip().equals("info:"));
     assertThat(hb.logLines).noneMatch(l -> l.contains("used by no running node") || l.strip().equals("info:"));
   }
@@ -566,9 +569,10 @@ class SoarIntegrationBotInRecordedTest {
     var r = start(host(config("ops-pager-test"), 0));
     awaitLog(r, "cannot be listed");
     assertThat(r.host().logLines).contains("info: " + Addresses.CANNOT_LIST);
-    SoarGroupInTest.await(() -> !r.host().statusTexts.isEmpty(), "the status line");
+    SoarGroupInTest.await(() -> r.host().statusTexts.size() >= 3, "the status line");
     assertThat(r.host().statusTexts)
-        .containsExactly("Unused addresses cannot be listed (Manage its addresses is off)");
+        .containsExactly(
+            "Starting…", "Listening", "Unused addresses cannot be listed (Manage its addresses is off)");
   }
 
   @Test

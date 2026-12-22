@@ -68,6 +68,12 @@ final class FakeEvents implements AutoCloseable {
   /** Names SOAR will not give this integration (a human's, another integration's address). */
   final Set<String> taken = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+  /** When set, /capabilities answers 500 (SOAR cannot say what it can do). */
+  volatile boolean capabilitiesFail;
+
+  /** How many polls were refused with 429. */
+  final AtomicInteger tooMany = new AtomicInteger();
+
   /** Whether events.bot-outbound and addresses.manage are on, and whether this SOAR knows them. */
   volatile boolean outboundOn = true;
 
@@ -77,6 +83,38 @@ final class FakeEvents implements AutoCloseable {
 
   /** Every /addresses request, as "METHOD path body". */
   final List<String> addressCalls = new CopyOnWriteArrayList<>();
+
+  /** Whether this SOAR lists events.datatables (off by default: only the tests that need it). */
+  volatile boolean datatablesOn;
+
+  /** A change to a record of a table (no view): a datatable.record event; its id. */
+  long record(String table, String change) {
+    lock.lock();
+    try {
+      current += 3;
+      ObjectNode e = Json.MAPPER.createObjectNode();
+      e.put("id", current);
+      e.put("type", "datatable.record");
+      e.put("at", "2026-12-21T10:00:00Z");
+      e.put("table", table);
+      e.put("change", change);
+      ObjectNode m = e.putArray("matched").addObject();
+      m.put("table", table);
+      m.putNull("view");
+      m.put("change", change);
+      e.put("record", current);
+      e.put("version", 1);
+      e.put("by", "anna");
+      e.putObject("after").put("title", "r-" + current);
+      e.putNull("before");
+      e.put("viaIntegration", false);
+      events.add(e);
+      more.signalAll();
+      return current;
+    } finally {
+      lock.unlock();
+    }
+  }
 
   /** An address registered by a SOAR admin for this integration. */
   void adminAddress(String name, boolean active) {
@@ -249,7 +287,8 @@ final class FakeEvents implements AutoCloseable {
       }
       Map<String, String> q = query(ex.getRequestURI().getRawQuery());
       switch (path) {
-        case API + "/capabilities" -> send(ex, 200, capabilities());
+        case API + "/capabilities" ->
+            send(ex, capabilitiesFail ? 500 : 200, capabilitiesFail ? "{\"ok\":false}" : capabilities());
         case API + "/groups" -> {
           ObjectNode o = Json.MAPPER.createObjectNode();
           o.put("ok", true);
@@ -353,6 +392,9 @@ final class FakeEvents implements AutoCloseable {
     if (capabilityOn && knowsEvents) {
       a.addObject().put("id", "events.group-messages");
     }
+    if (datatablesOn) {
+      a.addObject().put("id", "events.datatables");
+    }
     if (knowsAddresses && outboundOn) {
       ObjectNode c = a.addObject().put("id", "events.bot-outbound");
       if (readUnderEvents) {
@@ -385,6 +427,8 @@ final class FakeEvents implements AutoCloseable {
     mostOpen.accumulateAndGet(now, Math::max);
     try {
       if (now > OPEN_POLLS) {
+        tooMany.incrementAndGet();
+        ex.getResponseHeaders().add("Retry-After", "1");
         send(ex, 429, "{\"ok\":false,\"error\":\"too many open event polls\",\"limit\":16}");
         return;
       }

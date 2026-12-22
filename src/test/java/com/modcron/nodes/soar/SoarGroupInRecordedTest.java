@@ -309,6 +309,43 @@ class SoarGroupInRecordedTest {
   }
 
   @Test
+  void aSeventeenthPollIsTriedAgainAfterItsRetryAfterQuietly() {
+    EventStream.testWait = null; // the real wait: what the answer says, not five seconds
+    soar.then("events-429-17th-poll");
+    var h = host(List.of(), false, false);
+    placeAt(h, 8);
+    long t0 = System.nanoTime();
+    var r = start(h);
+    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "a poll after the 429");
+    assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofMillis(2500));
+    assertThat(r.host().alarms).isEmpty();
+  }
+
+  /** The time from the start to the poll after a 429 that came with this recording. */
+  long msToTheNextPollAfter(String recording) {
+    EventStream.testWait = null;
+    soar.then(recording);
+    var h = host(List.of(), false, false);
+    placeAt(h, 8);
+    long t0 = System.nanoTime();
+    var r = start(h);
+    SoarGroupInTest.await(() -> soar.polls.size() >= 2, "a poll after the 429");
+    long ms = (System.nanoTime() - t0) / 1_000_000;
+    assertThat(r.host().alarms).isEmpty();
+    return ms;
+  }
+
+  @Test
+  void aSeventeenthPollWithoutRetryAfterIsTriedAgainAfterOneSecond() {
+    assertThat(msToTheNextPollAfter("events-429-no-retry-after")).isBetween(800L, 2500L);
+  }
+
+  @Test
+  void aSeventeenthPollIsTriedAgainAfterTheRetryAfterSoarNamed() {
+    assertThat(msToTheNextPollAfter("events-429-retry-after-3")).isBetween(2800L, 5000L);
+  }
+
+  @Test
   void seventeenthPollsThatLastRaiseTheAlarmNamingTheLimit() {
     EventStream.quiet429 = Duration.ofMillis(300);
     for (int i = 0; i < 12; i++) {

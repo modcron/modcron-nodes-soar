@@ -31,6 +31,12 @@ abstract class EventReader implements EventStream.Member {
   /** The node context key of the node's place in SOAR's stream. */
   static final String PLACE_KEY = "streamPosition";
 
+  /** The status line from the node's start until its place in SOAR's event stream is set. */
+  static final String STARTING = "Starting…";
+
+  /** The status line once the place is set: the node receives what comes after. */
+  static final String LISTENING = "Listening";
+
   /** The version of the saved place's shape. */
   static final int PLACE_VERSION = 1;
 
@@ -271,12 +277,14 @@ abstract class EventReader implements EventStream.Member {
       saved = r.position();
       planned = saved;
     }
+    StatusLine.state(host, STARTING);
     started(ctx);
     worker = Thread.ofVirtual().name("soar-events-" + type()).start(this::run);
   }
 
   void stop() {
     stopped = true;
+    StatusLine.clear(host);
     stopping.countDown();
     EventStream s = stream;
     if (s != null) {
@@ -318,6 +326,8 @@ abstract class EventReader implements EventStream.Member {
   private void run() {
     try {
       if (!check() || stopped || !admit()) {
+        // It will not listen: the alarm says why, so no Starting… next to it.
+        StatusLine.state(host, null);
         return;
       }
       while (!stopped && !resolve()) {
@@ -346,6 +356,9 @@ abstract class EventReader implements EventStream.Member {
       if (stopped) {
         stream.leave(this);
         return;
+      }
+      if (!position().fresh()) {
+        StatusLine.state(host, LISTENING);
       }
       while (!stopped) {
         EventStream.Page p = queue.poll(1, TimeUnit.SECONDS);
@@ -422,7 +435,18 @@ abstract class EventReader implements EventStream.Member {
         return false;
       }
     }
-    Integration.check(host, serviceName(), Set.of(capability()));
+    JsonNode checked = Integration.check(host, serviceName(), Set.of(capability()));
+    boolean on = false;
+    if (checked != null) {
+      for (JsonNode cap : checked.path("capabilities")) {
+        on |= capability().equals(cap.path("id").asString(""));
+      }
+    }
+    if (!on) {
+      // The capability is off (or SOAR could not be asked): the alarm says so, and the node
+      // tries again by itself, but it is not starting.
+      StatusLine.state(host, null);
+    }
     return true; // anything else wrong, the poll says
   }
 
@@ -605,6 +629,7 @@ abstract class EventReader implements EventStream.Member {
       planned = p;
     }
     save(p);
+    StatusLine.state(host, LISTENING);
     host.log().info("Listening to " + following() + " from now");
   }
 

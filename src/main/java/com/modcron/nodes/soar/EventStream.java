@@ -102,6 +102,9 @@ final class EventStream {
   }
 
 
+  /** How long a held poll waits for more fresh members before it is ended for all of them. */
+  static final Duration JOIN_WINDOW = Duration.ofMillis(250);
+
   /** How many long-polls SOAR lets one key hold open at once. */
   static final int SOAR_OPEN_POLLS = 16;
 
@@ -314,6 +317,23 @@ final class EventStream {
     return s;
   }
 
+  /** Tests only: how many held polls this stream has ended for a member. */
+  int endedPolls() {
+    lock.lock();
+    try {
+      return endedPolls;
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** Tests only: the stream of this service, or null. */
+  static EventStream of(SoarIntegrationService service) {
+    synchronized (STREAMS) {
+      return STREAMS.get(Integration.Shared.keyOf(service));
+    }
+  }
+
   /** Tests only: how many streams are running. */
   static int running() {
     synchronized (STREAMS) {
@@ -337,6 +357,12 @@ final class EventStream {
   private final Map<String, Long> switchedOff = new HashMap<>();
   private Thread thread;
   private boolean polling;
+  private boolean interruptPending;
+  private int endedPolls;
+  private boolean endedAny;
+  /** When the first fresh member that is not yet given its place joined (0: none waits). */
+  private long freshSince;
+  private long endedAt;
   private Position polledFrom;
   private Ask polledAsk;
   private boolean wake;
@@ -355,6 +381,9 @@ final class EventStream {
     lock.lock();
     try {
       members.add(m);
+      if (freshSince == 0 && m.position().fresh()) {
+        freshSince = System.nanoTime();
+      }
       Set<String> hit = new TreeSet<>();
       if (m.entries() != null) {
         hit.addAll(m.entries());
@@ -410,14 +439,74 @@ final class EventStream {
     wake = true;
     changed.signalAll();
     if (polling && thread != null && !serves(m)) {
-      thread.interrupt();
+      if (m.position().fresh()) {
+        interruptSoon();
+      } else if (mayEnd()) {
+        // Behind the poll that runs: ended for it, once in a wait like any ending; if one was
+        // spent, this member waits for the running poll.
+        endedAny = true;
+        endedAt = System.nanoTime();
+        endedPolls++;
+        thread.interrupt();
+      }
     }
+  }
+
+  /**
+   * Ends the held poll for the fresh members that join in {@link #JOIN_WINDOW}, all with one
+   * ending (a member that steps back in behind the poll ends it likewise), but never twice in one
+   * wait: SOAR keeps the slot of a poll until the poll ends by
+   * itself, so an ended poll still holds its slot there for up to the wait, and a second ending
+   * would hold a third. A fresh member that joins after the ending waits for the poll running
+   * then (at most the wait) and has its place when that returns.
+   */
+  private void interruptSoon() {
+    if (interruptPending || !mayEnd()) {
+      return;
+    }
+    interruptPending = true;
+    Thread.ofVirtual()
+        .name("soar-events-join")
+        .start(
+            () -> {
+              try {
+                Thread.sleep(JOIN_WINDOW.toMillis());
+              } catch (InterruptedException stopping) {
+                // the stream ended: looked at below
+              }
+              lock.lock();
+              try {
+                interruptPending = false;
+                boolean fresh = false;
+                for (Member x : members) {
+                  fresh |= x.ready() && x.position().fresh();
+                }
+                if (fresh && polling && thread != null && mayEnd()) {
+                  endedAny = true;
+                  endedAt = System.nanoTime();
+                  endedPolls++;
+                  thread.interrupt();
+                }
+              } finally {
+                lock.unlock();
+              }
+            });
+  }
+
+  /** Whether no poll this stream ended can still hold its slot at SOAR (under the lock). */
+  private boolean mayEnd() {
+    return !endedAny || System.nanoTime() - endedAt >= Duration.ofSeconds(waitSeconds).toNanos();
   }
 
   private boolean serves(Member m) {
     Position p = m.position();
-    if (p.fresh() || polledFrom == null) {
-      return !p.fresh() || polledFrom != null;
+    if (p.fresh()) {
+      // No poll serves a member without a place: it needs SOAR's current cursor, which a held
+      // poll cannot give, so the held poll ends and the stream asks for it at once.
+      return false;
+    }
+    if (polledFrom == null) {
+      return true;
     }
     return polledAsk != null
         && polledAsk.covers(m.type(), m.entries())
@@ -486,6 +575,22 @@ final class EventStream {
             // looked at again above
           }
           continue;
+        }
+        if (freshSince != 0) {
+          // New nodes start together (a deploy): they are given their place by one call, so
+          // the one that joins a moment later does not have to end the poll this one starts.
+          long left = JOIN_WINDOW.toNanos() - (System.nanoTime() - freshSince);
+          if (left > 0) {
+            try {
+              while (left > 0 && thread == Thread.currentThread()) {
+                left = changed.awaitNanos(left);
+              }
+            } catch (InterruptedException stopping) {
+              // looked at again above
+            }
+            continue;
+          }
+          freshSince = 0;
         }
         wake = false;
       } finally {
@@ -793,10 +898,8 @@ final class EventStream {
         throttledSince = now;
       }
       if (now - throttledSince < quiet429.toNanos()) {
-        Duration w = Duration.ofSeconds(5);
-        if (f.retryAfter() != null && f.retryAfter().compareTo(w) > 0) {
-          w = f.retryAfter();
-        }
+        // SOAR says when to come again (Retry-After, 1 s); else a second.
+        Duration w = f.retryAfter() != null ? f.retryAfter() : Duration.ofSeconds(1);
         idle(w);
         return;
       }

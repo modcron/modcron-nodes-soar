@@ -22,6 +22,8 @@ Each file is `{request: {method, path, headers}, response: {status, headers, bod
 | `events-409-cursor-above-current.json` | a cursor above the server's current one |
 | `events-409-cursor-too-old.json` | a cursor whose next events are past the time the server keeps them |
 | `events-429-17th-poll.json` | the 17th open poll (16 were waiting) |
+| `events-429-no-retry-after.json` | made up from the one above: the same answer without the `Retry-After` header |
+| `events-429-retry-after-3.json` | made up from the one above: the same answer with `Retry-After: 3` |
 | `events-shutdown.json` | an open poll when the server stops: empty, the same cursor, at once |
 | `capabilities-with-disabled.json` | from a later build (`1.4.13-SNAPSHOT`): the capabilities with the top-level `disabled` list (here `datatable.delete`, `bot.reset` and `instance.pause-all` switched off); the other `capabilities*.json` files are from before that list existed |
 | `events-mixed-messages-and-records.json` | from that later build: a group message, a datatable record and a group message, in one order with one cursor |
