@@ -326,8 +326,8 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
    * Before a message is sent under an address: SOAR lists it as this integration's and active
    * (SOAR's list, kept a minute for every node of the service, asked again once before a refusal).
    * Else the words, and nothing is sent. Where SOAR's list cannot be read (Manage its addresses
-   * switched off, and Messages to its addresses without the feature list-addresses) a poll of the stream for the address tells whether it is
-   * the integration's; a deactivated one is refused by SOAR itself (409), and nothing is sent.
+   * switched off, and Messages to its addresses without the feature list-addresses) a poll of
+   * the stream for the address tells whether it is the integration's; a deactivated one is refused by SOAR itself (409), and nothing is sent.
    */
   static void checkAddress(NodeHost<?> host, SoarIntegrationService s, String address)
       throws NodeError {

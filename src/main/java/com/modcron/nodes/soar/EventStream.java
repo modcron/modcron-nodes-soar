@@ -129,6 +129,9 @@ final class EventStream {
   /** The wait after a refusal that waiting will not fix by itself (a refused key, a bad request). */
   static final Duration REFUSED_WAIT = Duration.ofSeconds(60);
 
+  /** How long one event type SOAR refused (403) is left out of a shared poll; tests shorten it. */
+  static volatile Duration switchedOffWait = REFUSED_WAIT;
+
   /**
    * How long 429s are tried again quietly before the alarm: longer than SOAR holds a poll (60 s)
    * plus the grace, so the polls of a server restarted a moment ago have ended.
@@ -329,7 +332,7 @@ final class EventStream {
   private final Map<String, Set<String>> dropped = new HashMap<>();
   /**
    * Per event type, when SOAR last refused it (403: its capability switched off) in a poll that
-   * also asked for other types: left out for {@link #REFUSED_WAIT}, so the other nodes go on.
+   * also asked for other types: left out for {@link #switchedOffWait}, so the other nodes go on.
    */
   private final Map<String, Long> switchedOff = new HashMap<>();
   private Thread thread;
@@ -603,7 +606,8 @@ final class EventStream {
     lock.lock();
     try {
       long now = System.nanoTime();
-      switchedOff.values().removeIf(since -> now - since >= REFUSED_WAIT.toNanos());
+      long out = switchedOffWait.toNanos();
+      switchedOff.values().removeIf(since -> now - since >= out);
       for (String t : List.copyOf(types)) {
         if (switchedOff.containsKey(t)) {
           types.remove(t);

@@ -40,6 +40,7 @@ class OneTypeSwitchedOffTest {
     EventStream.waitSeconds = 30;
     EventStream.testWait = null;
     EventReader.testWait = null;
+    EventStream.switchedOffWait = EventStream.REFUSED_WAIT;
     SoarGroupInTest.await(() -> EventStream.running() == 0, "every stream ended");
     for (TestHost<?> h : hosts) {
       assertThat(String.join("\n", h.logLines)).doesNotContain(FakeEvents.KEY);
@@ -99,5 +100,48 @@ class OneTypeSwitchedOffTest {
     assertThat(bot.emitted).isEmpty();
     assertThat(group.alarms).isEmpty();
     assertThat(table.alarms).isEmpty();
+  }
+
+  @Test
+  void theTypeSwitchedOffIsLeftOutForTheWaitAndAskedForAgainAfterIt() {
+    EventStream.switchedOffWait = Duration.ofMillis(1500);
+    soar.onAddresses("GET /addresses", "addresses/addresses-list");
+    soar.then("addresses/events-403-bot-outbound-off");
+    soar.when = q -> q.getOrDefault("types", "").equals("bot.outbound,group.message");
+    var group = host(new SoarGroupIn.Config("soar", List.of(), false, false));
+    var groupNode = new SoarGroupIn();
+    groupNode.start(group);
+    stops.add(() -> groupNode.stop(group));
+    var bot = host(new SoarIntegrationBotIn.Config("soar", "ticket-intake", null));
+    var botNode = new SoarIntegrationBotIn();
+    botNode.start(bot);
+    stops.add(() -> botNode.stop(bot));
+
+    SoarGroupInTest.await(soar::scriptUsedUp, "the 403 asked for");
+    long refused = System.nanoTime();
+    int from = soar.polls.size();
+    SoarGroupInTest.await(() -> bot.alarm != null, "the bot node's alarm");
+    SoarGroupInTest.await(
+        () -> soar.polls.subList(from, soar.polls.size()).stream().anyMatch(OneTypeSwitchedOffTest::asksOutbound),
+        "bot.outbound asked for again");
+    long back = System.nanoTime();
+    var between = soar.polls.subList(from, soar.polls.size());
+    int again = 0;
+    while (!asksOutbound(between.get(again))) {
+      again++;
+    }
+    // Inside the wait: polled on for the group node, without bot.outbound.
+    assertThat(again).isPositive();
+    assertThat(between.subList(0, again))
+        .allMatch(q -> q.getOrDefault("types", "").equals("group.message"));
+    assertThat(Duration.ofNanos(back - refused)).isGreaterThan(Duration.ofMillis(1200));
+    assertThat(between.get(again)).containsEntry("names", "ticket-intake");
+    // Asked again with nothing refused: the alarm goes.
+    SoarGroupInTest.await(() -> bot.alarm == null, "the bot node's alarm cleared");
+    assertThat(group.alarms).isEmpty();
+  }
+
+  static boolean asksOutbound(java.util.Map<String, String> q) {
+    return q.getOrDefault("types", "").contains("bot.outbound");
   }
 }

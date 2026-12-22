@@ -143,6 +143,37 @@ class SoarIntegrationBotAnswerAsTest {
   }
 
   @Test
+  void aNameAgainstSoarsRuleSendsNothingAndAsksSoarNothing() {
+    soar.on("GET", API + "/addresses", recorded("addresses-list"));
+    soar.on("POST", MESSAGES, recorded("answer-bot-message-sender-address"));
+    start(Map.of());
+    for (String a : AddressesTest.BAD) {
+      h.send("{\"address\": \"" + a + "\", \"bot\": \"helper-bot\"}");
+      assertThat(h.nextError().error().what())
+          .as(a)
+          .isEqualTo(
+              "Not sent: '" + a + "' (Answer as) is not an address: lowercase words separated by"
+                  + " hyphens, at most 40 characters");
+    }
+    assertThat(soar.requests("GET", API + "/addresses")).isEmpty();
+    assertThat(soar.requests("POST", MESSAGES)).isEmpty();
+  }
+
+  @Test
+  void aNameWithinSoarsRuleIsCheckedInSoarsList() {
+    soar.on("GET", API + "/addresses", recorded("addresses-list-empty"));
+    soar.on("POST", MESSAGES, recorded("answer-bot-message-sender-address"));
+    start(Map.of());
+    for (String a : AddressesTest.GOOD) {
+      h.send("{\"address\": \"" + a + "\", \"bot\": \"helper-bot\"}");
+      assertThat(h.nextError().error().what())
+          .as(a)
+          .startsWith("Not sent: '" + a + "' (Answer as) is not one of this integration's");
+    }
+    assertThat(soar.requests("POST", MESSAGES)).isEmpty();
+  }
+
+  @Test
   void withTheListReadableUnderEventsItIsReadWithoutManage() {
     soar = restart("capabilities-addresses-read-under-events");
     soar.on("GET", API + "/addresses", recorded("addresses-list"));
@@ -198,6 +229,21 @@ class SoarIntegrationBotAnswerAsTest {
             "soar", "b", null, "{{payload.address}}", "hi", null, 0, null, false, false, null,
             "payload");
     assertThat(n.validate(good, draft)).isEmpty();
+    for (String a : AddressesTest.GOOD) {
+      var c =
+          new SoarIntegrationBot.Config(
+              "soar", "b", null, a, "hi", null, 0, null, false, false, null, "payload");
+      assertThat(n.validate(c, draft)).as(a).isEmpty();
+    }
+    for (String a : AddressesTest.BAD) {
+      var c =
+          new SoarIntegrationBot.Config(
+              "soar", "b", null, a, "hi", null, 0, null, false, false, null, "payload");
+      assertThat(n.validate(c, draft))
+          .as(a)
+          .extracting(com.modcron.node.Problem::field)
+          .containsExactly("answerAs");
+    }
   }
 
   private FakeSoar restart(String capabilities) {

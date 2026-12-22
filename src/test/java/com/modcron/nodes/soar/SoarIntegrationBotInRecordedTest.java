@@ -475,7 +475,37 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(third.host().alarm).contains("is already used by node 'Test node'");
   }
 
+  @Test
+  void everyNameAgainstSoarsRuleIsRefusedAtStartWithoutAskingSoar() {
+    for (String a : AddressesTest.BAD) {
+      var r = start(host(config(a), 0));
+      SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm for " + a);
+      assertThat(r.host().alarm).as(a).isEqualTo(
+          "'" + a + "' is not an address: lowercase words separated by hyphens, at most 40"
+              + " characters");
+    }
+    assertThat(soar.addressCalls).isEmpty();
+    assertThat(soar.polls).isEmpty();
+  }
+
   // ---- addresses no running node uses ----
+
+  @Test
+  void whenANodeLeavesItsAddressIsNamedAsUnusedAndTheOthersAreNot() {
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    var a = start(host(config("ticket-intake"), 2));
+    TestHost<SoarIntegrationBotIn.Config> hb = host(config("ops-pager-test"), 2);
+    hb.info = new NodeInfo("n2", "Pager", "soar-integration-bot-in", "f2", "Pager flow", "ns1", "Namespace");
+    var b = start(hb);
+    SoarGroupInTest.await(() -> Addresses.used(soar.service()).size() == 2, "both addresses used");
+    SoarGroupInTest.quiet();
+    assertThat(a.host().logLines).noneMatch(l -> l.contains("used by no running node"));
+    b.stop().run();
+    running.remove(b);
+    awaitLog(a, "used by no running node");
+    assertThat(a.host().logLines)
+        .contains("info: " + Addresses.unusedWords(List.of("ops-pager-test")));
+  }
 
   @Test
   void theLogNamesTheAddressesModcronRegisteredThatNoRunningNodeUsesButNotAnAdminsOne() {
@@ -535,6 +565,23 @@ class SoarIntegrationBotInRecordedTest {
                 + " 'ticket-intake': only the first to start runs.",
             "The description is at most 300 characters.");
     assertThat(n.validate(new SoarIntegrationBotIn.Config("soar", "pager", null), draft)).isEmpty();
+    var alone = new TestDraft(List.of());
+    for (String a : AddressesTest.GOOD) {
+      assertThat(n.validate(new SoarIntegrationBotIn.Config("soar", a, null), alone)).as(a).isEmpty();
+    }
+    for (String a : AddressesTest.BAD) {
+      assertThat(n.validate(new SoarIntegrationBotIn.Config("soar", a, null), draft))
+          .as(a)
+          .extracting(com.modcron.node.Problem::message)
+          .containsExactly(
+              "An address is lowercase words separated by hyphens, at most 40 characters,"
+                  + " such as ticket-intake.");
+    }
+    for (String a : java.util.Arrays.asList("", "  ", null)) {
+      assertThat(n.validate(new SoarIntegrationBotIn.Config("soar", a, null), draft))
+          .extracting(com.modcron.node.Problem::message)
+          .containsExactly("Name the address.");
+    }
   }
 
   /** A draft with other nodes of the type and every service known. */
