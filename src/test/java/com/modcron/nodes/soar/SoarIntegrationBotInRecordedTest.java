@@ -516,6 +516,55 @@ class SoarIntegrationBotInRecordedTest {
   }
 
   @Test
+  void whenNoAddressIsUnusedAnyMoreNothingIsLoggedAndTheStatusLineIsCleared() {
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    var a = start(host(config("ticket-intake"), 2));
+    awaitLog(a, "used by no running node");
+    TestHost<SoarIntegrationBotIn.Config> hb = host(config("ops-pager-test"), 2);
+    hb.info = new NodeInfo("n2", "Pager", "soar-integration-bot-in", "f2", "Pager flow", "ns1", "Namespace");
+    start(hb);
+    SoarGroupInTest.await(() -> a.host().statusTexts.size() == 2, "the status line cleared");
+    assertThat(a.host().statusTexts)
+        .containsExactly("Registered by Modcron, used by no running node: ops-pager-test", "(cleared)");
+    assertThat(hb.statusTexts).containsExactly("(cleared)");
+    assertThat(a.host().logLines).noneMatch(l -> l.strip().equals("info:"));
+    assertThat(hb.logLines).noneMatch(l -> l.contains("used by no running node") || l.strip().equals("info:"));
+  }
+
+  @Test
+  void withTheListUnreadableTheStatusLineSaysTheUnusedAddressesCannotBeListed() {
+    soar.capabilities = A + "capabilities-addresses-manage-off";
+    soar.then(A + "events-names-deactivated-still-own");
+    var r = start(host(config("ops-pager-test"), 0));
+    awaitLog(r, "cannot be listed");
+    assertThat(r.host().logLines).contains("info: " + Addresses.CANNOT_LIST);
+    SoarGroupInTest.await(() -> !r.host().statusTexts.isEmpty(), "the status line");
+    assertThat(r.host().statusTexts)
+        .containsExactly("Unused addresses cannot be listed (Manage its addresses is off)");
+  }
+
+  @Test
+  void anotherStartWithinTheSettleTimeStartsTheWaitAgain() throws Exception {
+    Addresses.settle = Duration.ofMillis(1000);
+    soar.onAddresses("GET /addresses", A + "addresses-list");
+    var s = soar.service();
+    var h1 = host(config("ticket-intake"), -1);
+    var h2 = host(config("ops-pager-test"), -1);
+    long t0 = System.nanoTime();
+    assertThat(Addresses.take(s, "ticket-intake", AddressesTest.user("f1", "n1", h1), h1)).isNull();
+    Thread.sleep(600);
+    assertThat(Addresses.take(s, "ops-pager-test", AddressesTest.user("f2", "n2", h2), h2)).isNull();
+    Thread.sleep(Math.max(0, 1250 - (System.nanoTime() - t0) / 1_000_000));
+    assertThat(soar.addressCalls).as("no look 1.25 s after the first start").isEmpty();
+    SoarGroupInTest.await(() -> !soar.addressCalls.isEmpty(), "the look");
+    assertThat(Duration.ofNanos(System.nanoTime() - t0)).isGreaterThan(Duration.ofMillis(1500));
+    SoarGroupInTest.quiet();
+    assertThat(soar.addressCalls).containsExactly("GET /addresses");
+    Addresses.release(s, "ticket-intake", h1);
+    Addresses.release(s, "ops-pager-test", h2);
+  }
+
+  @Test
   void aSoarBeforeMessagesToAddressesRefusesTheNodeAndGroupInBesideStillRuns() {
     soar.capabilities = "capabilities-with-disabled"; // 1.4.13-SNAPSHOT: events, no addresses
     soar.then("events-one-group-message");
