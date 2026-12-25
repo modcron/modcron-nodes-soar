@@ -78,8 +78,8 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
   static final String LEGACY_HIDDEN = "(earlier text form)";
 
   /**
-   * The most bytes of SOAR's JSON answer to a read: 2 MB, so that the smallest server (a 128 MB
-   * heap) can read and parse an answer at the cap; it is charged 13 times its length, and a 4 MB
+   * The most bytes of SOAR's JSON answer to a read: 2 MB, so that a server with little memory
+   * can read and parse an answer at the cap; it is charged 13 times its length, and a 4 MB
    * answer was more than such a server gives one node.
    */
   static final long READ_ANSWER_CAP = 2L * 1024 * 1024;

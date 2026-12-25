@@ -91,7 +91,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
   /**
    * How many messages the node reads at a time when it looks through a conversation (catching up
    * before a send, looking for its own message, waiting for replies). A page of {@link #PAGE}
-   * messages can pass the 10 MB answer cap as soon as they average 21 KB, and the node could then
+   * messages can pass the client's 10 MB answer cap as soon as they average 21 KB, and the node could then
    * never send in that conversation; 50 messages of the longest text SOAR takes (64 KB) are 3 MB.
    */
   static final int READ_PAGE = 50;
