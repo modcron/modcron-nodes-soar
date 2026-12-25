@@ -3,6 +3,7 @@ package com.modcron.nodes.soar;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.kit.testing.SmallHeap;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -22,6 +23,16 @@ import org.junit.jupiter.api.Test;
 class LimitTest {
 
   @Test
+  void twoBotsWaitingAtOnceForAMegabyteOfRepliesEachOn512Mb() throws Exception {
+    SmallHeap.Result r = Heap512.run(900, TwoBotsAtTheLimit.class);
+    System.out.println(r.output());
+    assertThat(r.outOfMemory()).as(r.output()).isFalse();
+    assertThat(r.exitCode()).as(r.output()).isZero();
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void twoBotsWaitingAtOnceForAMebibyteOfRepliesEachOnA128MbHeap() throws Exception {
     SmallHeap.Result r = SmallHeap.run(TwoBotsAtTheLimit.class);
     System.out.println(r.output());
@@ -30,15 +41,37 @@ class LimitTest {
   }
 
   @Test
+  void oneBotSendingA19MbAttachmentOn512MbIsDeliveredAsAResult() throws Exception {
+    run512("19", "a", "true");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void oneBotSendingA19MibAttachmentOnA128MbHeapIsDeliveredAsAResult() throws Exception {
     run("19", "a", "true");
   }
 
   @Test
+  void keepingA19MbSentFileOnTheResultIsAResultOrWordsNeverAnExit() throws Exception {
+    run512("19", "a", "false", "true");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void keepingA19MibSentFileOnTheResultIsAResultOrWordsNeverAnExit() throws Exception {
     run("19", "a", "false", "true");
   }
 
+  @Test
+  void twoBotsSending19MbAttachmentsAtOnceOn512MbAreResultsOrWordsNeverAnExit()
+      throws Exception {
+    run512("19", "a,b", "false");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void twoBotsSending19MibAttachmentsAtOnceOnA128MbHeapAreResultsOrWordsNeverAnExit()
       throws Exception {
@@ -46,35 +79,84 @@ class LimitTest {
   }
 
   @Test
+  void oneBotSendingAn8MbAttachmentOn512MbIsDeliveredAsAResult() throws Exception {
+    run512("8", "a", "true");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void oneBotSendingAn8MibAttachmentOnA128MbHeapIsDeliveredAsAResult() throws Exception {
     run("8", "a", "true");
   }
 
+  @Test
+  void twoBotsSending8MbAttachmentsAtOnceOn512MbAreResultsOrWords() throws Exception {
+    run512("8", "a,b", "false");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void twoBotsSending8MibAttachmentsAtOnceOnA128MbHeapAreResultsOrWords() throws Exception {
     run("8", "a,b", "false");
   }
 
   @Test
+  void oneListReadJustUnderItsCapOn512MbIsDeliveredAsAResult() throws Exception {
+    reads512("list", "a", "true");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void oneListReadJustUnderItsCapOnA128MbHeapIsDeliveredAsAResult() throws Exception {
     reads("list", "a", "true");
   }
 
+  @Test
+  void twoListReadsJustUnderTheirCapAtOnceOn512MbAreResultsOrWords() throws Exception {
+    reads512("list", "a,b", "false");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void twoListReadsJustUnderTheirCapAtOnceOnA128MbHeapAreResultsOrWords() throws Exception {
     reads("list", "a,b", "false");
   }
 
   @Test
+  void oneFileReadOf19MbOn512MbIsDeliveredAsAnAttachment() throws Exception {
+    reads512("file", "a", "true");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void oneFileReadOf19MibOnA128MbHeapIsDeliveredAsAnAttachment() throws Exception {
     reads("file", "a", "true");
   }
 
   @Test
+  void twoFileReadsOf19MbAtOnceOn512MbAreResultsOrWordsNeverAnExit() throws Exception {
+    reads512("file", "a,b", "false");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void twoFileReadsOf19MibAtOnceOnA128MbHeapAreResultsOrWordsNeverAnExit() throws Exception {
     reads("file", "a,b", "false");
   }
 
+  @Test
+  void aFileReadOverSoarsLimitOn512MbIsRefusedInWords() throws Exception {
+    reads512("file-over", "a", "false");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void aFileReadOverSoarsLimitOnA128MbHeapIsRefusedInWords() throws Exception {
     reads("file-over", "a", "false");
@@ -84,10 +166,25 @@ class LimitTest {
   // before it is read, and attached from there without a copy.
 
   @Test
+  void oneMessagesDownloadOfFiftyMegabytesOn512MbIsTheFile() throws Exception {
+    downloads512("messages", "a", "either");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void oneMessagesDownloadOfFiftyMegabytesOnA128MbHeapIsTheFile() throws Exception {
     downloads("messages", "a", "either");
   }
 
+  @Test
+  void twoMessagesDownloadsOfFiftyMegabytesAtOnceOn512MbEndInTheFileOrWords()
+      throws Exception {
+    downloads512("messages", "a,b", "either");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void twoMessagesDownloadsOfFiftyMegabytesAtOnceOnA128MbHeapEndInTheFileOrWords()
       throws Exception {
@@ -95,10 +192,25 @@ class LimitTest {
   }
 
   @Test
+  void aMessagesDownloadOfThirtyMegabytesOn512MbIsTheFile() throws Exception {
+    downloads512("messages", "a", "file", "30");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void aMessagesDownloadOfThirtyMegabytesOnA128MbHeapIsTheFile() throws Exception {
     downloads("messages", "a", "file", "30");
   }
 
+  @Test
+  void twoMessagesDownloadsOfThirtyMegabytesAtOnceOn512MbEndInTheFileOrWords()
+      throws Exception {
+    downloads512("messages", "a,b", "either", "30");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void twoMessagesDownloadsOfThirtyMegabytesAtOnceOnA128MbHeapEndInTheFileOrWords()
       throws Exception {
@@ -106,16 +218,38 @@ class LimitTest {
   }
 
   @Test
+  void aMessagesDownloadOfEightMegabytesOn512MbIsTheFile() throws Exception {
+    downloads512("messages", "a", "file", "8");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void aMessagesDownloadOfEightMegabytesOnA128MbHeapIsTheFile() throws Exception {
     downloads("messages", "a", "file", "8");
   }
 
+  @Test
+  void twoBotsDownloadingAFiftyMegabyteReplyFileAtOnceOn512MbEndInTheFileOrWords()
+      throws Exception {
+    downloads512("bot", "a,b", "either");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void twoBotsDownloadingAFiftyMegabyteReplyFileAtOnceOnA128MbHeapEndInTheFileOrWords()
       throws Exception {
     downloads("bot", "a,b", "either");
   }
 
+  @Test
+  void aBotDownloadingReplyFilesOfEightMegabytesOn512MbGetsThemAll() throws Exception {
+    downloads512("bot", "a", "file", "8,8");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
   @Test
   void aBotDownloadingReplyFilesOfEightMegabytesOnA128MbHeapGetsThemAll() throws Exception {
     downloads("bot", "a", "file", "8,8");
@@ -130,8 +264,33 @@ class LimitTest {
   }
 
   @Test
+  void aBotsThreeReplyFilesOfFortyMegabytesOn512MbAreAllAttached() throws Exception {
+    downloads512("bot", "a", "file", "40,40,40");
+  }
+
+  /** The smaller-server case: best effort. */
+  @Tag("below-floor")
+  @Test
   void aBotsThreeReplyFilesOfFortyMegabytesOnA128MbHeapAreRefusedInWords() throws Exception {
     downloads("bot", "a", "words:No working memory for another file now", "40,40,40");
+  }
+
+  static void downloads512(String... args) throws Exception {
+    check(Heap512.run(900, DownloadsAtTheLimit.class, args));
+  }
+
+  static void reads512(String... args) throws Exception {
+    check(Heap512.run(900, ReadsAtTheLimit.class, args));
+  }
+
+  static void run512(String... args) throws Exception {
+    check(Heap512.run(900, AttachmentsAtTheLimit.class, args));
+  }
+
+  private static void check(SmallHeap.Result r) {
+    System.out.println(r.output());
+    assertThat(r.outOfMemory()).as(r.output()).isFalse();
+    assertThat(r.exitCode()).as(r.output()).isZero();
   }
 
   static void downloads(String... args) throws Exception {
