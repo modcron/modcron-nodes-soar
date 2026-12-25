@@ -451,6 +451,12 @@ class FreshMemberStartsAtOnceTest {
       behind.ready = true;
       stream.nudge(behind);
       within(SETTLES, () -> stream.endedPolls() == 1, "the poll ended for the member behind");
+      // The node must meet a held poll: until the poll after the ending is at SOAR, a node that
+      // joins is given its place at once by a call of its own, and no ending is needed.
+      within(
+          SETTLES,
+          () -> soar.polls.stream().anyMatch(q -> "1".equals(q.get("after"))),
+          "the poll after the ending is held at SOAR");
       nodeHost = startGroupIn(false, node);
       var nh = nodeHost;
       Thread.sleep(1000);
@@ -469,6 +475,36 @@ class FreshMemberStartsAtOnceTest {
   }
 
   /** The saved place exactly as 0.8.0 wrote it (shape version 1): read by this version. */
+  @Test
+  void aFreshNodeThatJoinsWhileNoPollIsHeldIsGivenItsPlaceAtOnceAndSpendsNoEnding()
+      throws Exception {
+    EventStream.waitSeconds = 30;
+    earlyMemberPolling(EventStream.TYPE, null);
+    var first = freshMember();
+    var second = freshMember();
+    try {
+      EventStream.join(soar.service(), first, true);
+      within(SETTLES, () -> stream.endedPolls() == 1, "the ending for the first fresh node");
+      within(SETTLES, () -> !first.position.fresh(), "the first fresh node has its place");
+      // No member is ready now, and the poll that was held is answered: nothing is held at SOAR,
+      // inside the wait in which the ending was spent.
+      early.ready = false;
+      first.ready = false;
+      soar.post("g-1", "anna", "ends the held poll");
+      within(SETTLES, () -> soar.open.get() == 0, "no poll is held at SOAR");
+      long fromNow = fromNowCalls();
+      EventStream.join(soar.service(), second, true);
+      within(AT_ONCE, () -> !second.position.fresh(), "the second node has its place at once");
+      assertThat(fromNowCalls()).as("a call of its own").isEqualTo(fromNow + 1);
+      assertThat(stream.endedPolls()).as("no ending spent for it").isEqualTo(1);
+      assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
+      assertThat(soar.tooMany.get()).isZero();
+    } finally {
+      stream.leave(first);
+      stream.leave(second);
+    }
+  }
+
   @Test
   void aPlaceSavedByVersion080LosesNoMessageAndRepeatsNone() {
     EventStream.waitSeconds = 3;
