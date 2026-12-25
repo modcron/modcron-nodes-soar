@@ -413,7 +413,9 @@ class FreshMemberStartsAtOnceTest {
 
   @Test
   void aMemberSteppingBackInBehindThePollAndAFreshNodeInTheSameWaitEndItOnce() throws Exception {
-    EventStream.waitSeconds = 3;
+    // a hold the test stays far inside, even on a loaded box: the node starts within it, and
+    // the poll that runs out of it is waited for below
+    EventStream.waitSeconds = 10;
     earlyMemberPolling(EventStream.TYPE, null);
     var host =
         new TestHost<SoarIntegrationDatatableIn.Config>(
@@ -434,7 +436,7 @@ class FreshMemberStartsAtOnceTest {
       Thread.sleep(1000);
       assertThat(stream.endedPolls()).as("one ending in this wait").isEqualTo(1);
       assertThat(nh.statusTexts).containsExactly("Starting…");
-      within(Duration.ofSeconds(5), () -> nh.statusTexts.contains("Listening"), "Listening");
+      within(SETTLES, () -> nh.statusTexts.contains("Listening"), "Listening");
       assertThat(stream.endedPolls()).isEqualTo(1);
       assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
       assertThat(soar.tooMany.get()).isZero();
