@@ -100,6 +100,23 @@ class FreshMemberStartsAtOnceTest {
         "the new node's place saved (it waited for the poll that was held)");
   }
 
+  /**
+   * True once a poll with a place ({@code after}) was asked for after the call without one (the
+   * fresh node's "from now"). Counting the polls with a place from a moment after the ending is not
+   * the same: on a loaded box the poll can already be there by then, and no further one comes.
+   */
+  boolean aPollIsHeldAfterTheFromNowCall() {
+    boolean fromNowSeen = false;
+    for (var q : soar.polls) {
+      if (!q.containsKey("after")) {
+        fromNowSeen = true;
+      } else if (fromNowSeen) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   String next() {
     Message m = h.next("out", AT_ONCE);
     return m.payload().path("text").asString();
@@ -583,10 +600,9 @@ class FreshMemberStartsAtOnceTest {
     EventStream.join(soar.service(), fresh, true);
     try {
       within(SETTLES, () -> stream.endedPolls() == 1, "the ending for the fresh node");
-      int polls = (int) soar.polls.stream().filter(q -> q.containsKey("after")).count();
       within(
           SETTLES,
-          () -> soar.polls.stream().filter(q -> q.containsKey("after")).count() > polls,
+          this::aPollIsHeldAfterTheFromNowCall,
           "the poll after the ending is held at SOAR");
       Thread.sleep(100);
       behind.position = new EventStream.Position(Json.MAPPER.getNodeFactory().numberNode(1L), 1L);
