@@ -768,6 +768,8 @@ class FreshMemberStartsAtOnceTest {
       Thread.sleep(300);
       assertThat(fromNowCalls()).as("one call for each wave").isEqualTo(2);
     } finally {
+      stream.leave(a);
+      stream.leave(b);
       stream.leave(keeper);
       stream.leave(c);
       stream.leave(d);
