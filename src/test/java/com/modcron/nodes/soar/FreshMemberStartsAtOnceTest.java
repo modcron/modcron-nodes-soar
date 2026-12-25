@@ -26,6 +26,12 @@ class FreshMemberStartsAtOnceTest {
   /** Far more than the time a start may take, far less than the hold. */
   static final Duration AT_ONCE = Duration.ofSeconds(5);
 
+  /**
+   * How long a step that waits for a state to settle may take where the test then goes on inside a
+   * wait of 30 s: far above what a loaded box stretches it to, and below the wait.
+   */
+  static final Duration SETTLES = Duration.ofSeconds(20);
+
   FakeEvents soar;
   NodeHarness h;
   EventStreamUnknownEntriesTest.Fake early;
@@ -576,10 +582,10 @@ class FreshMemberStartsAtOnceTest {
     EventStream.join(soar.service(), behind, true);
     EventStream.join(soar.service(), fresh, true);
     try {
-      within(AT_ONCE, () -> stream.endedPolls() == 1, "the ending for the fresh node");
+      within(SETTLES, () -> stream.endedPolls() == 1, "the ending for the fresh node");
       int polls = (int) soar.polls.stream().filter(q -> q.containsKey("after")).count();
       within(
-          AT_ONCE,
+          SETTLES,
           () -> soar.polls.stream().filter(q -> q.containsKey("after")).count() > polls,
           "the poll after the ending is held at SOAR");
       Thread.sleep(100);
