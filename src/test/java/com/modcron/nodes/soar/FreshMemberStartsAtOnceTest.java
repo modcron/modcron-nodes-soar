@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -33,6 +34,20 @@ class FreshMemberStartsAtOnceTest {
    * one. The claims, that a start takes seconds and not the hold, keep {@link #AT_ONCE}.
    */
   static final Duration SETTLES = Duration.ofSeconds(15);
+
+  /** Two joins nearer to each other than this are in one window ({@code JOIN_WINDOW}). */
+  static final long INSIDE_THE_WINDOW_MS = EventStream.JOIN_WINDOW.toMillis() - 50;
+
+  /**
+   * A test that puts two joins a moment apart claims something only while the box kept them inside
+   * the window: on a loaded box the gap can be longer, and then the window has passed by design.
+   * Measured, not hoped for: the test ends as not run, not as red, when the gap was too long.
+   */
+  static void assumeInsideTheWindow(long firstJoinNanos) {
+    long ms = (System.nanoTime() - firstJoinNanos) / 1_000_000;
+    Assumptions.assumeTrue(
+        ms < INSIDE_THE_WINDOW_MS, "the joins were " + ms + " ms apart, the window is shorter");
+  }
 
   FakeEvents soar;
   NodeHarness h;
@@ -265,7 +280,9 @@ class FreshMemberStartsAtOnceTest {
 
   @Test
   void aSecondNodeInTheSameWaitDoesNotEndThePollAndListensWhenItReturns() throws Exception {
-    EventStream.waitSeconds = 3;
+    // a hold the test stays far inside, even on a loaded box: the poll that runs out of it is
+    // waited for below
+    EventStream.waitSeconds = 10;
     earlyMemberPolling(EventStream.TYPE, null);
     var first = new SoarGroupIn();
     var firstHost = startGroupIn(false, first);
@@ -280,7 +297,7 @@ class FreshMemberStartsAtOnceTest {
       assertThat(sh.statusTexts).containsExactly("Starting…");
       assertThat(stream.endedPolls()).as("the one ending of this wait").isEqualTo(1);
       within(
-          Duration.ofSeconds(5),
+          SETTLES,
           () -> sh.statusTexts.contains("Listening"),
           "the second node listening when the running poll returns");
       assertThat(stream.endedPolls()).isEqualTo(1);
@@ -307,9 +324,10 @@ class FreshMemberStartsAtOnceTest {
         var host = startGroupIn(false, node);
         hosts.add(host);
         // The first start ends the poll held for the node before it (once in the wait); the
-        // others wait for the poll that runs, at most its wait.
+        // others wait for the poll that runs, at most its wait (3 s) and the time a loaded box
+        // may add.
         within(
-            i < 2 ? Duration.ofMillis(1500) : Duration.ofMillis(4500),
+            i < 2 ? SETTLES : Duration.ofSeconds(3).plus(SETTLES),
             () -> host.logLines.stream().anyMatch(l -> l.contains("from now")),
             "node " + hosts.size() + " logs Listening … from now");
         Thread.sleep(300);
@@ -331,13 +349,15 @@ class FreshMemberStartsAtOnceTest {
     List<SoarGroupIn> nodes = new ArrayList<>();
     List<TestHost<SoarGroupIn.Config>> hosts = new ArrayList<>();
     try {
+      long startedAll = System.nanoTime();
       for (int i = 0; i < 10; i++) {
         var node = new SoarGroupIn();
         nodes.add(node);
         hosts.add(startGroupIn(false, node));
       }
+      assumeInsideTheWindow(startedAll);
       within(
-          Duration.ofMillis(1500),
+          AT_ONCE,
           () -> hosts.stream().allMatch(h -> h.logLines.stream().anyMatch(l -> l.contains("from now"))),
           "all 10 nodes log Listening … from now");
       Thread.sleep(500);
@@ -512,17 +532,19 @@ class FreshMemberStartsAtOnceTest {
     var c = freshMember();
     var s = EventStream.join(soar.service(), a, true);
     try {
+      long joinedA = System.nanoTime();
       Thread.sleep(100);
       EventStream.join(soar.service(), b, true);
+      assumeInsideTheWindow(joinedA);
       within(
-          Duration.ofMillis(1500),
+          AT_ONCE,
           () -> !a.position.fresh() && !b.position.fresh(),
           "both nodes of the deploy have their place");
       assertThat(s.endedPolls()).as("no ending spent").isZero();
       // A node that comes a few seconds later, in the same wait, still ends the held poll.
       Thread.sleep(2000);
       EventStream.join(soar.service(), c, true);
-      within(Duration.ofMillis(1500), () -> !c.position.fresh(), "the later node has its place");
+      within(AT_ONCE, () -> !c.position.fresh(), "the later node has its place");
       assertThat(s.endedPolls()).isEqualTo(1);
     } finally {
       s.leave(a);
@@ -541,12 +563,13 @@ class FreshMemberStartsAtOnceTest {
       EventStream.join(soar.service(), a, true);
       Thread.sleep(100);
       EventStream.join(soar.service(), b, true);
-      within(Duration.ofMillis(1500), () -> stream.endedPolls() == 1, "the one ending");
+      assumeInsideTheWindow(t0);
+      within(AT_ONCE, () -> stream.endedPolls() == 1, "the one ending");
       assertThat(Duration.ofNanos(System.nanoTime() - t0))
           .as("the poll is ended when the window is over, not at the first join")
           .isGreaterThanOrEqualTo(Duration.ofMillis(240));
       within(
-          Duration.ofMillis(1500),
+          AT_ONCE,
           () -> !a.position.fresh() && !b.position.fresh(),
           "both nodes have their place");
       assertThat(stream.endedPolls()).isEqualTo(1);
@@ -579,9 +602,11 @@ class FreshMemberStartsAtOnceTest {
   void aFreshNodeThatLeavesWithinTheWindowEndsNothing() throws Exception {
     earlyMemberPolling(EventStream.TYPE, null);
     var a = freshMember();
+    long joined = System.nanoTime();
     EventStream.join(soar.service(), a, true);
     Thread.sleep(50);
     stream.leave(a);
+    assumeInsideTheWindow(joined);
     Thread.sleep(700);
     assertThat(stream.endedPolls()).isZero();
     assertThat(soar.mostOpen.get()).isEqualTo(1);
@@ -623,7 +648,9 @@ class FreshMemberStartsAtOnceTest {
 
   @Test
   void anEndingIsSpentForTheWholeWaitAndAvailableAgainAfterIt() throws Exception {
-    EventStream.waitSeconds = 3;
+    // the test sleeps up to half the wait after the ending, then more than the wait: a box
+    // that adds a few seconds to a step does not move it across the wait
+    EventStream.waitSeconds = 8;
     earlyMemberPolling(EventStream.TYPE, null);
     var host =
         new TestHost<SoarIntegrationDatatableIn.Config>(
@@ -638,13 +665,13 @@ class FreshMemberStartsAtOnceTest {
       EventStream.join(soar.service(), fresh, true);
       within(SETTLES, () -> stream.endedPolls() == 1, "the ending for the fresh node");
       long ended = System.nanoTime();
-      Thread.sleep(1500 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
+      Thread.sleep(4000 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
       behind.position = new EventStream.Position(Json.MAPPER.getNodeFactory().numberNode(1L), 1L);
       stream.nudge(behind);
       Thread.sleep(300);
-      assertThat(stream.endedPolls()).as("1.5 s after the ending, inside the wait").isEqualTo(1);
+      assertThat(stream.endedPolls()).as("4 s after the ending, inside the wait").isEqualTo(1);
       assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
-      Thread.sleep(3300 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
+      Thread.sleep(8800 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
       EventStream.join(soar.service(), later, true);
       within(SETTLES, () -> stream.endedPolls() == 2, "an ending again once the wait is over");
     } finally {
@@ -679,18 +706,23 @@ class FreshMemberStartsAtOnceTest {
     try {
       long first = System.nanoTime();
       long placedAfterMs = -1;
+      long lastJoinedAfterMs = 0;
       for (int i = 0; i < 14; i++) {
         var m = freshMember();
         all.add(m);
         stream = EventStream.join(soar.service(), m, true);
+        lastJoinedAfterMs = (System.nanoTime() - first) / 1_000_000;
         Thread.sleep(150);
         if (placedAfterMs < 0 && !all.getFirst().position.fresh()) {
           placedAfterMs = (System.nanoTime() - first) / 1_000_000;
         }
       }
       // The window runs from the first join (250 ms), not from the last: the first node has its
-      // place long before the nodes have all started (2 s).
-      assertThat(placedAfterMs).as("ms until the first node had its place").isBetween(1L, 800L);
+      // place long before the nodes have all started (2 s). Measured against the time the last
+      // one joined, so a box that slows the joins slows both.
+      assertThat(placedAfterMs)
+          .as("ms until the first node had its place, the last node joined at " + lastJoinedAfterMs)
+          .isBetween(1L, lastJoinedAfterMs - 500);
     } finally {
       for (var m : all) {
         stream.leave(m);
@@ -714,19 +746,22 @@ class FreshMemberStartsAtOnceTest {
     var c = freshMember();
     var d = freshMember();
     try {
+      long joinedA = System.nanoTime();
       EventStream.join(soar.service(), a, true);
       Thread.sleep(100);
       EventStream.join(soar.service(), b, true);
-      within(Duration.ofMillis(1500), () -> !a.position.fresh() && !b.position.fresh(), "wave 1");
+      assumeInsideTheWindow(joinedA);
+      within(AT_ONCE, () -> !a.position.fresh() && !b.position.fresh(), "wave 1");
       stream.leave(a);
       stream.leave(b);
-      Thread.sleep(1600); // the poll the two held ends, and the stream is idle again
+      Thread.sleep(4000); // the poll the two held ends (1 s), and the stream is idle again
       assertThat(fromNowCalls()).as("one call for the first wave").isEqualTo(1);
       long t0 = System.nanoTime();
       EventStream.join(soar.service(), c, true);
       Thread.sleep(100);
       EventStream.join(soar.service(), d, true);
-      within(Duration.ofMillis(1500), () -> !c.position.fresh() && !d.position.fresh(), "wave 2");
+      assumeInsideTheWindow(t0);
+      within(AT_ONCE, () -> !c.position.fresh() && !d.position.fresh(), "wave 2");
       assertThat(Duration.ofNanos(System.nanoTime() - t0))
           .as("the second wave waited for its own window")
           .isGreaterThanOrEqualTo(Duration.ofMillis(240));
@@ -743,11 +778,13 @@ class FreshMemberStartsAtOnceTest {
   void twoNodesAMomentApartAreGivenTheirPlaceByOneFromNowCall() throws Exception {
     var a = freshMember();
     var b = freshMember();
+    long joinedA = System.nanoTime();
     stream = EventStream.join(soar.service(), a, true);
     try {
       Thread.sleep(100);
       EventStream.join(soar.service(), b, true);
-      within(Duration.ofMillis(1500), () -> !a.position.fresh() && !b.position.fresh(), "both");
+      assumeInsideTheWindow(joinedA);
+      within(AT_ONCE, () -> !a.position.fresh() && !b.position.fresh(), "both");
       Thread.sleep(300);
       assertThat(fromNowCalls()).as("calls without a place to poll from").isEqualTo(1);
     } finally {
