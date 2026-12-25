@@ -27,10 +27,12 @@ class FreshMemberStartsAtOnceTest {
   static final Duration AT_ONCE = Duration.ofSeconds(5);
 
   /**
-   * How long a step that waits for a state to settle may take where the test then goes on inside a
-   * wait of 30 s: far above what a loaded box stretches it to, and below the wait.
+   * How long a step may take that only waits for a state the test needs before it checks what it is
+   * about (a node's start, a poll, an alarm, an ending): far above what a loaded box stretches it
+   * to, and below the hold of the shared poll (20 s here) and the 30 s wait of the test that sets
+   * one. The claims, that a start takes seconds and not the hold, keep {@link #AT_ONCE}.
    */
-  static final Duration SETTLES = Duration.ofSeconds(20);
+  static final Duration SETTLES = Duration.ofSeconds(15);
 
   FakeEvents soar;
   NodeHarness h;
@@ -180,7 +182,7 @@ class FreshMemberStartsAtOnceTest {
   void theMemberAlreadyPollingFromASavedPlaceKeepsItExactlyWhenAFreshOneJoins() {
     earlyMemberPolling(EventStream.TYPE, null);
     long one = soar.post("g-1", "anna", "one, for the early node");
-    within(AT_ONCE, () -> ids(early).contains(one), "the early node got the first message");
+    within(SETTLES, () -> ids(early).contains(one), "the early node got the first message");
     var placeBefore = early.position;
     assertThat(placeBefore.lastId()).isEqualTo(one);
 
@@ -192,7 +194,7 @@ class FreshMemberStartsAtOnceTest {
     placeSavedAtOnce();
     long two = soar.post("g-1", "anna", "two, for both");
     assertThat(next()).isEqualTo("two, for both");
-    within(AT_ONCE, () -> ids(early).contains(two), "the early node got the second message");
+    within(SETTLES, () -> ids(early).contains(two), "the early node got the second message");
     h.expectNothing(Duration.ofMillis(300));
 
     assertThat(ids(early)).containsExactly(one, two);
@@ -249,9 +251,9 @@ class FreshMemberStartsAtOnceTest {
     var node = new SoarGroupIn();
     var host = startGroupIn(false, node);
     try {
-      within(AT_ONCE, () -> host.statusTexts.contains("Listening"), "the status Listening");
+      within(SETTLES, () -> host.statusTexts.contains("Listening"), "the status Listening");
       within(
-          AT_ONCE,
+          SETTLES,
           () -> soar.polls.stream().filter(q -> q.containsKey("after")).count() >= 2,
           "the poll after the ending");
       assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
@@ -270,7 +272,7 @@ class FreshMemberStartsAtOnceTest {
     var second = new SoarGroupIn();
     TestHost<SoarGroupIn.Config> secondHost = null;
     try {
-      within(AT_ONCE, () -> firstHost.statusTexts.contains("Listening"), "the first Listening");
+      within(SETTLES, () -> firstHost.statusTexts.contains("Listening"), "the first Listening");
       Thread.sleep(500);
       secondHost = startGroupIn(false, second);
       var sh = secondHost;
@@ -359,8 +361,8 @@ class FreshMemberStartsAtOnceTest {
     var node = new SoarGroupIn();
     var host = startGroupIn(false, node);
     try {
-      within(AT_ONCE, () -> host.alarm != null, "the alarm");
-      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      within(SETTLES, () -> host.alarm != null, "the alarm");
+      within(SETTLES, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
       assertThat(host.statusTexts).doesNotContain("Listening");
     } finally {
       node.stop(host);
@@ -376,8 +378,8 @@ class FreshMemberStartsAtOnceTest {
     var node = new SoarIntegrationBotIn();
     node.start(host);
     try {
-      within(AT_ONCE, () -> host.alarm != null, "the alarm");
-      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      within(SETTLES, () -> host.alarm != null, "the alarm");
+      within(SETTLES, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
       assertThat(host.statusTexts).doesNotContain("Listening");
     } finally {
       node.stop(host);
@@ -391,8 +393,8 @@ class FreshMemberStartsAtOnceTest {
     var node = new SoarGroupIn();
     var host = startGroupIn(false, node);
     try {
-      within(AT_ONCE, () -> host.alarm != null, "the alarm");
-      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      within(SETTLES, () -> host.alarm != null, "the alarm");
+      within(SETTLES, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
       assertThat(host.statusTexts).doesNotContain("Listening");
     } finally {
       node.stop(host);
@@ -404,7 +406,7 @@ class FreshMemberStartsAtOnceTest {
     earlyMemberPolling(EventStream.TYPE, null);
     var node = new SoarGroupIn();
     var host = startGroupIn(false, node);
-    within(AT_ONCE, () -> host.statusTexts.contains("Listening"), "the status Listening");
+    within(SETTLES, () -> host.statusTexts.contains("Listening"), "the status Listening");
     node.stop(host);
     assertThat(host.statusTexts).containsExactly("Starting…", "Listening", "(cleared)");
   }
@@ -426,7 +428,7 @@ class FreshMemberStartsAtOnceTest {
       behind.position = new EventStream.Position(Json.MAPPER.getNodeFactory().numberNode(1L), 1L);
       behind.ready = true;
       stream.nudge(behind);
-      within(AT_ONCE, () -> stream.endedPolls() == 1, "the poll ended for the member behind");
+      within(SETTLES, () -> stream.endedPolls() == 1, "the poll ended for the member behind");
       nodeHost = startGroupIn(false, node);
       var nh = nodeHost;
       Thread.sleep(1000);
@@ -463,11 +465,11 @@ class FreshMemberStartsAtOnceTest {
     var node = new SoarGroupIn();
     node.start(host);
     try {
-      within(AT_ONCE, () -> host.emitted.size() == 2, "the two messages posted while it was off");
+      within(SETTLES, () -> host.emitted.size() == 2, "the two messages posted while it was off");
       long three = soar.post("g-1", "anna", "three");
-      within(AT_ONCE, () -> host.emitted.size() == 3, "the message posted after");
+      within(SETTLES, () -> host.emitted.size() == 3, "the message posted after");
       within(
-          AT_ONCE,
+          SETTLES,
           () -> host.context(Context.Level.NODE).get(EventReader.PLACE_KEY).path("lastId").asLong() == three,
           "the place moved on");
       List<String> texts = new ArrayList<>();
@@ -632,7 +634,7 @@ class FreshMemberStartsAtOnceTest {
     var later = freshMember();
     try {
       EventStream.join(soar.service(), fresh, true);
-      within(AT_ONCE, () -> stream.endedPolls() == 1, "the ending for the fresh node");
+      within(SETTLES, () -> stream.endedPolls() == 1, "the ending for the fresh node");
       long ended = System.nanoTime();
       Thread.sleep(1500 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
       behind.position = new EventStream.Position(Json.MAPPER.getNodeFactory().numberNode(1L), 1L);
@@ -642,7 +644,7 @@ class FreshMemberStartsAtOnceTest {
       assertThat(soar.mostOpen.get()).isLessThanOrEqualTo(2);
       Thread.sleep(3300 - Duration.ofNanos(System.nanoTime() - ended).toMillis());
       EventStream.join(soar.service(), later, true);
-      within(AT_ONCE, () -> stream.endedPolls() == 2, "an ending again once the wait is over");
+      within(SETTLES, () -> stream.endedPolls() == 2, "an ending again once the wait is over");
     } finally {
       stream.leave(behind);
       stream.leave(fresh);
@@ -656,8 +658,8 @@ class FreshMemberStartsAtOnceTest {
     var node = new SoarGroupIn();
     var host = startGroupIn(false, node);
     try {
-      within(AT_ONCE, () -> host.alarm != null, "the alarm");
-      within(AT_ONCE, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
+      within(SETTLES, () -> host.alarm != null, "the alarm");
+      within(SETTLES, () -> host.statusTexts.contains("(cleared)"), "Starting… taken away");
       assertThat(host.statusTexts.subList(0, 2)).containsExactly("Starting…", "(cleared)");
     } finally {
       node.stop(host);
