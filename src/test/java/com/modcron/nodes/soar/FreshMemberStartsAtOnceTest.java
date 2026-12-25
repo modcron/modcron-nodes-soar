@@ -562,7 +562,9 @@ class FreshMemberStartsAtOnceTest {
 
   @Test
   void aMemberSteppingBackInAfterAFreshNodesEndingInTheSameWaitEndsNothing() throws Exception {
-    EventStream.waitSeconds = 3;
+    // a wait far longer than the test takes, even on a loaded box: a second ending after
+    // the wait has passed is right (by design), so the test must stay inside one wait
+    EventStream.waitSeconds = 30;
     earlyMemberPolling(EventStream.TYPE, null);
     var fresh = freshMember();
     var host =
