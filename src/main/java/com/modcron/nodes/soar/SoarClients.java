@@ -11,7 +11,6 @@ import java.time.Duration;
 final class SoarClients {
   private SoarClients() {}
 
-  /** How the client waits between tries; changed in tests so they do not wait. */
   /**
    * Tests only: when set, every client waits between tries with this instead (so tests need not
    * wait). Null in production.

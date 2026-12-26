@@ -230,11 +230,6 @@ class SoarDatatableInTest extends SoarTestBase {
   }
 
   /**
-   * A flow that is backed up refuses the row: the poll says so in the log and the alarm, never
-   * fails the trigger, and the next poll after the flow takes messages sends it once and clears the
-   * alarm.
-   */
-  /**
    * A refusal that comes after the stop (the engine ends a wait for room at a stop with one) is not
    * a busy flow: no alarm, no line, no failure, nothing sent, and the next start carries on from the
    * same place.
@@ -262,6 +257,11 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(events(h)).containsExactly("entered:2");
   }
 
+  /**
+   * A flow that is backed up refuses the row: the poll says so in the log and the alarm, never
+   * fails the trigger, and the next poll after the flow takes messages sends it once and clears the
+   * alarm.
+   */
   @Test
   void aBackedUpFlowRaisesTheAlarmAndLosesNoRow() throws Exception {
     serve();

@@ -641,7 +641,7 @@ final class Integration {
   }
 
   /**
-   * Working memory reserved before a POST, handed out to the kit as its {@link NodeMemory}: a
+   * Working memory reserved before a POST, handed out to the kit as its {@link com.modcron.node.NodeMemory}: a
    * reservation within it never asks the server; only one past it does (which the answer cap
    * prevents). Closing it gives the whole back. Used by one thread.
    */
