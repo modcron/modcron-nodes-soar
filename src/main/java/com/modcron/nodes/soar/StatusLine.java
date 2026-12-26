@@ -19,7 +19,7 @@ final class StatusLine {
 
   /** Shows the words as the node's status line (null clears it), where the engine has one. */
   static void show(NodeHost<?> host, String words) {
-    Method m = lookup(host);
+    Method m = lookup();
     if (m == null) {
       return;
     }
@@ -30,7 +30,7 @@ final class StatusLine {
     }
   }
 
-  private static Method lookup(NodeHost<?> host) {
+  private static Method lookup() {
     if (!looked) {
       Method m = null;
       try {

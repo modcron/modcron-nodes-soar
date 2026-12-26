@@ -579,7 +579,7 @@ final class Addresses {
         return;
       }
       if (!listReadable(caps)) {
-        report(service, host, CANNOT_LIST);
+        report(service, CANNOT_LIST);
         return;
       }
       for (JsonNode a : list(host, s).path("addresses")) {
@@ -594,7 +594,7 @@ final class Addresses {
       return; // switched off or out of reach: nothing to say
     }
     words = unused.isEmpty() ? "" : unusedWords(unused);
-    report(service, host, words);
+    report(service, words);
   }
 
   /** The line when SOAR's list of addresses cannot be read. */
@@ -607,7 +607,7 @@ final class Addresses {
    * Writes the line to the log of every running node of the service when it differs from the
    * last one written, and shows it as their status line where the engine has one.
    */
-  private static void report(String service, NodeHost<?> any, String words) {
+  private static void report(String service, String words) {
     List<NodeHost<?>> hosts = new ArrayList<>();
     synchronized (USERS) {
       if (words.equals(REPORTED.getOrDefault(service, ""))) {
