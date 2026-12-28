@@ -100,7 +100,7 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   /** Every status line the node set (null clears it). */
   final List<String> statusTexts = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-  @Override
+  // No @Override: the declared Node API has no statusText, and the tests compile against it too.
   public void statusText(String words) {
     statusTexts.add(words == null ? "(cleared)" : words);
   }

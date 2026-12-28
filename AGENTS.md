@@ -24,6 +24,10 @@ Notes for anyone, person or agent, changing the code here. The README says what 
 - A measurement is not a test: give it a limit that means something, or run it only on request.
 - Delete a test only with proof: name the test that still covers the behaviour, break the code and see that one fail, and say so in the commit. Never delete a test for memory limits, restarts, saved state or races, or one that names a fault.
 
+## The declared Node API
+
+The plugin and its tests must compile against the Node API version `pom.xml` names, which a patch release never raises. A test run that sets `-Dmodcron.node-api.version` does not show this: run `scripts/test-compile-on-declared-node-api.sh` before you hand a change over. In a test, reach anything newer without a compile-time reference.
+
 ## What fails the build
 
 | What | Found by |

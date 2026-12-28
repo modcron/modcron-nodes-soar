@@ -86,14 +86,27 @@ public final class AttachmentsAtTheLimit {
       // in the error's details, whatever its words are and whatever its payload holds. (The input
       // riding on to the error target is itself subject to room there.) An error of the node's
       // own has no such kind.
-      boolean onward =
-          in.error() != null
-              && in.error().details() != null
-              && "result-refused".equals(in.error().details().path("kind").asString(""));
+      boolean onward = in.error() != null && "result-refused".equals(kind(in.error()));
       return Outputs.to(
           "out",
           in.withPayload(
               host.json().objectNode().put("refused", what).put("onward", onward)));
+    }
+  }
+
+  /**
+   * The kind in an error's details, or "". By reflection: the declared Node API has no {@code
+   * details()}, and the tests compile against it too. Without it no refusal counts as the engine's,
+   * which only makes the check stricter.
+   */
+  private static String kind(com.modcron.node.ErrorRecord error) {
+    try {
+      Object details = com.modcron.node.ErrorRecord.class.getMethod("details").invoke(error);
+      return details == null ? "" : ((tools.jackson.databind.JsonNode) details).path("kind").asString("");
+    } catch (NoSuchMethodException olderNodeApi) {
+      return "";
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("ErrorRecord.details() could not be read", e);
     }
   }
 
