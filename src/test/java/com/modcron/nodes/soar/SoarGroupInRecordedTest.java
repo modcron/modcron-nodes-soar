@@ -11,6 +11,8 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -139,6 +141,59 @@ class SoarGroupInRecordedTest {
                  "messageId": "m4", "seq": 4, "replyTo": null,
                  "sentAt": "2026-12-20T22:19:56.442Z", "eventId": 1, "viaIntegration": false}
                 """)));
+  }
+
+  static final String NAMED = "display-names/events-group-message-human-sender";
+
+  /** The node on the SOAR that lists {@code display-names}, at the place the recording starts. */
+  private SoarGroupInTest.Running startNamed(String answer) {
+    soar.capabilities = "display-names/capabilities";
+    soar.then(answer);
+    var h = host(List.of(), false, false);
+    placeAt(h, 0);
+    var r = start(h);
+    awaitScript();
+    return r;
+  }
+
+  @Test
+  void aPersonsDisplayNameIsPassedOnBesideTheSender() {
+    var r = startNamed(NAMED);
+    askedAsRecorded(0, NAMED);
+    JsonNode p = SoarGroupInTest.payload(r, 0);
+    assertThat(p.path("senderDisplayName").asString()).isEqualTo("Anna Berg");
+    assertThat(p.path("sender").asString()).isEqualTo("anna");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          a bot's name is passed on            | bot      | "helper-bot" | "helper-bot"
+          null for a sender from outside SOAR  | external | null         | null
+          null for SOAR's own message          | system   | null         | null
+          an empty string gives null           | human    | ""           | null
+          something that is not a text does    | human    | 7            | null
+          """)
+  void theDisplayNameOfOtherEvents(String row, String kind, String inEvent, String inPayload) {
+    String answer =
+        RecordedEvents.changed(
+            NAMED,
+            e -> {
+              e.put("senderKind", kind);
+              e.set("senderDisplayName", Json.MAPPER.readTree(inEvent));
+            });
+    soar.capabilities = "display-names/capabilities";
+    soar.then(answer);
+    var h = host(List.of(), true, false); // SOAR's own messages too
+    placeAt(h, 0);
+    var r = start(h);
+    awaitScript();
+    JsonNode p = SoarGroupInTest.payload(r, 0);
+    assertThat(p.get("senderDisplayName")).isEqualTo(Json.MAPPER.readTree(inPayload));
+    assertThat(p.path("sender").asString()).isEqualTo("anna");
+    assertThat(p.path("senderKind").asString()).isEqualTo(kind);
   }
 
   @Test

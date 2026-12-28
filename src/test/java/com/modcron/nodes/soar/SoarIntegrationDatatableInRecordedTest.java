@@ -156,13 +156,30 @@ class SoarIntegrationDatatableInRecordedTest {
     assertThat(p.path("after").path("amount").asLong()).isEqualTo(1300);
   }
 
-  /** SOAR's recorded update, with a made-up {@code byDisplayName} added to its event. */
-  private static String updatedWithDisplayName(String json) {
-    JsonNode response = RecordedEvents.recording(D + "events-dt-updated").path("response");
-    var body = (tools.jackson.databind.node.ObjectNode) response.path("body").deepCopy();
-    var event = (tools.jackson.databind.node.ObjectNode) body.path("events").get(0);
-    event.set("byDisplayName", Json.MAPPER.readTree(json));
-    return "raw:200:" + body;
+  static final String BY_HUMAN = "display-names/events-datatable-record-human-by";
+  static final String BY_INTEGRATION = "display-names/events-datatable-record-integration-by";
+
+  /** The node on the SOAR that lists {@code display-names}, at the place the recording starts. */
+  private JsonNode namedPayload(String answer, long after) {
+    soar.capabilities = "display-names/capabilities";
+    soar.then(answer);
+    var r = start(host(config("orders", null, List.of(), true), after));
+    awaitScript();
+    return payload(r, 0);
+  }
+
+  @Test
+  void aPersonsDisplayNameIsPassedOnBesideWhoChangedTheRecord() {
+    JsonNode p = namedPayload(BY_HUMAN, 1);
+    assertThat(p.path("byDisplayName").asString()).isEqualTo("Anna Berg");
+    assertThat(p.path("by").asString()).isEqualTo("anna");
+  }
+
+  @Test
+  void aChangeByAnIntegrationHasNoDisplayName() {
+    JsonNode p = namedPayload(BY_INTEGRATION, 2);
+    assertThat(p.get("byDisplayName")).isEqualTo(Json.MAPPER.nullNode());
+    assertThat(p.path("by").asString()).isEqualTo("integration:flow-runner");
   }
 
   @ParameterizedTest(name = "{0}")
@@ -170,19 +187,24 @@ class SoarIntegrationDatatableInRecordedTest {
       delimiter = '|',
       textBlock =
           """
-          a person's or bot's display name | "Helper Bot" | "Helper Bot"
-          null for an outside sender       | null         | null
-          an empty string                  | ""           | null
-          something that is not a text     | 7            | null
+          a bot's name is passed on             | helper-bot   | "helper-bot" | "helper-bot"
+          null for a change through a REST key  | rest:reports | null         | null
+          null for a name SOAR does not know    | gone         | null         | null
+          an empty string gives null            | anna         | ""           | null
+          something that is not a text does     | anna         | 7            | null
           """)
-  void theEventsDisplayNameIsPassedOnBesideWhoChangedTheRecord(
-      String row, String inEvent, String inPayload) {
-    soar.then(updatedWithDisplayName(inEvent));
-    var r = start(host(config("orders", null, List.of(), true), 2));
-    awaitScript();
-    JsonNode p = payload(r, 0);
+  void theDisplayNameOfOtherChanges(String row, String by, String inEvent, String inPayload) {
+    JsonNode p =
+        namedPayload(
+            RecordedEvents.changed(
+                BY_HUMAN,
+                e -> {
+                  e.put("by", by);
+                  e.set("byDisplayName", Json.MAPPER.readTree(inEvent));
+                }),
+            1);
     assertThat(p.get("byDisplayName")).isEqualTo(Json.MAPPER.readTree(inPayload));
-    assertThat(p.path("by").asString()).isEqualTo("helper-bot");
+    assertThat(p.path("by").asString()).isEqualTo(by);
   }
 
   /**

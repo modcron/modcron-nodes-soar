@@ -96,6 +96,14 @@ final class RecordedEvents implements AutoCloseable {
     return Recorded.json((name.contains("/") ? "" : DIR) + name + ".json");
   }
 
+  /** A recording with its first event changed: a made-up answer, for a case SOAR has not recorded. */
+  static String changed(
+      String name, java.util.function.Consumer<tools.jackson.databind.node.ObjectNode> change) {
+    var body = (tools.jackson.databind.node.ObjectNode) recording(name).path("response").path("body").deepCopy();
+    change.accept((tools.jackson.databind.node.ObjectNode) body.path("events").get(0));
+    return "raw:200:" + body;
+  }
+
   /** The recorded request's query, decoded. */
   static Map<String, String> recordedQuery(String name) {
     String path = recording(name).path("request").path("path").asString();

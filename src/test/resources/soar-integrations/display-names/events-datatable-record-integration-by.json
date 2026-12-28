@@ -1,0 +1,48 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/integrations/v1/events?types=datatable.record&after=2&wait=5",
+    "headers": {
+      "Authorization": "Bearer mck_…"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "ok": true,
+      "cursor": 3,
+      "events": [
+        {
+          "id": 3,
+          "type": "datatable.record",
+          "at": "2026-12-28T15:07:48.370Z",
+          "table": "orders",
+          "change": "inserted",
+          "matched": [
+            {
+              "table": "orders",
+              "view": null,
+              "change": "inserted"
+            }
+          ],
+          "record": 2,
+          "version": 1,
+          "by": "integration:flow-runner",
+          "byDisplayName": null,
+          "after": {
+            "title": "Invoice 119",
+            "status": "open",
+            "#": 2,
+            "createdAt": "2026-12-28T15:07:48.370Z",
+            "createdBy": "integration:flow-runner"
+          },
+          "before": null,
+          "viaIntegration": true
+        }
+      ]
+    }
+  }
+}
