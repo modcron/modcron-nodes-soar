@@ -11,6 +11,8 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -134,7 +136,7 @@ class SoarGroupInTest {
     JsonNode p = payload(r, 0);
     assertThat(p.properties().stream().map(java.util.Map.Entry::getKey).toList())
         .containsExactly(
-            "group", "groupId", "sender", "senderKind", "text", "attachments", "messageId",
+            "group", "groupId", "sender", "senderDisplayName", "senderKind", "text", "attachments", "messageId",
             "seq", "replyTo", "sentAt", "eventId", "viaIntegration");
     assertThat(p.path("group").asString()).isEqualTo("client-x");
     assertThat(p.path("groupId").asString()).isEqualTo("g-1");
@@ -146,6 +148,28 @@ class SoarGroupInTest {
     assertThat(saved.path("lastId").asLong()).isEqualTo(payload(r, 2).path("eventId").asLong());
     assertThat(soar.polls.getFirst()).doesNotContainKey("after");
     assertThat(soar.polls.getLast()).containsEntry("types", "group.message");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          a person's display name      | anna       | human    | "Anna Example" | "Anna Example"
+          a bot's name                 | helper-bot | bot      | "helper-bot"   | "helper-bot"
+          null for an outside sender   | deploy-job | external | null           | null
+          an empty string              | anna       | human    | ""             | null
+          something that is not a text | anna       | human    | 7              | null
+          """)
+  void theEventsDisplayNameIsPassedOnBesideTheSender(
+      String row, String sender, String kind, String inEvent, String inPayload) {
+    Running r = started(config(List.of()));
+    soar.postNamed("g-1", sender, kind, Json.MAPPER.readTree(inEvent), "hello");
+    await(() -> r.host().emitted.size() == 1, "one message");
+    JsonNode p = payload(r, 0);
+    assertThat(p.get("senderDisplayName")).isEqualTo(Json.MAPPER.readTree(inPayload));
+    assertThat(p.path("sender").asString()).isEqualTo(sender);
+    assertThat(p.path("senderKind").asString()).isEqualTo(kind);
   }
 
   @Test

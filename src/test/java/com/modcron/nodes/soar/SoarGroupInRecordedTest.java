@@ -119,6 +119,28 @@ class SoarGroupInRecordedTest {
     assertThat(r.host().logLines).contains("info: Listening to every group from now");
   }
 
+  /**
+   * Guards an upgrade on a SOAR whose events carry no display name: the field is null and no other
+   * field of the payload holds anything else than it did.
+   */
+  @Test
+  void anEventWithoutADisplayNameGivesNullAndLeavesEveryOtherFieldAsItWas() {
+    soar.then("events-after-omitted", "events-one-group-message");
+    var r = start(host(List.of(), false, false));
+    awaitScript();
+    // compared as JSON text: the values and their order, not the number classes that hold them
+    assertThat(Json.MAPPER.writeValueAsString(SoarGroupInTest.payload(r, 0)))
+        .isEqualTo(
+            Json.MAPPER.writeValueAsString(Json.MAPPER.readTree(
+                """
+                {"group": "client-x", "groupId": "g-1", "sender": "anna",
+                 "senderDisplayName": null, "senderKind": "human",
+                 "text": "Hi team, the client-x invoice is out 📨", "attachments": [],
+                 "messageId": "m4", "seq": 4, "replyTo": null,
+                 "sentAt": "2026-12-20T22:19:56.442Z", "eventId": 1, "viaIntegration": false}
+                """)));
+  }
+
   @Test
   void postsThroughTheIntegrationAreLeftOutByDefault() {
     soar.then("events-several");

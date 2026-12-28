@@ -226,6 +226,18 @@ final class FakeEvents implements AutoCloseable {
     }
   }
 
+  /** As {@link #post}, with the event's {@code senderDisplayName} set to this value. */
+  long postNamed(String groupId, String sender, String senderKind, JsonNode displayName, String text) {
+    lock.lock();
+    try {
+      long id = post(groupId, sender, senderKind, text, false, null);
+      ((ObjectNode) events.getLast()).set("senderDisplayName", displayName);
+      return id;
+    } finally {
+      lock.unlock();
+    }
+  }
+
   /** SOAR forgets every event up to and including this id (its replay window moved on). */
   void forgetUpTo(long id) {
     lock.lock();
