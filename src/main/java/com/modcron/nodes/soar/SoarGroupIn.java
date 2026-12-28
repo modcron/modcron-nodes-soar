@@ -51,9 +51,10 @@ import tools.jackson.databind.node.ObjectNode;
             + " API (capability events.group-messages). The payload is {group,"
             + " groupId, sender, senderDisplayName, senderKind, text, attachments, messageId, seq,"
             + " replyTo, sentAt, eventId, viaIntegration} and the tag is group. senderDisplayName is"
-            + " the name to show for the sender: a person's display name when the message was sent,"
-            + " or a bot's name; null for outside senders and SOAR's own messages. It is also null"
-            + " while the SOAR server does not send it. Match on sender, which is unchanged."
+            + " the name to show for the sender, the name at the time the event was fetched: a"
+            + " person's display name, or a bot's name; null for outside senders and SOAR's own"
+            + " messages. It is also null while the SOAR server does not send it. Match on sender,"
+            + " which is unchanged."
             + " Attachments come by reference:"
             + " {name, mimeType, size, fileId, url}; SOAR Action's instance.file downloads one by"
             + " its fileId. An attachment whose address is not on the service's SOAR is listed"
@@ -438,10 +439,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
       p.put("group", e.path("group").asString(""));
       p.put("groupId", e.path("groupId").asString(""));
       p.put("sender", e.path("sender").asString(""));
-      JsonNode shownAs = e.path("senderDisplayName");
-      p.put(
-          "senderDisplayName",
-          shownAs.isString() && !shownAs.asString().isEmpty() ? shownAs.asString() : null);
+      p.put("senderDisplayName", textOrNull(e, "senderDisplayName"));
       p.put("senderKind", e.path("senderKind").asString(""));
       p.put("text", e.path("text").asString(""));
       ArrayNode files = p.putArray("attachments");

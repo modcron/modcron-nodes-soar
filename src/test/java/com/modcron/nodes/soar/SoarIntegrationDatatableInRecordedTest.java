@@ -10,6 +10,8 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -127,7 +129,8 @@ class SoarIntegrationDatatableInRecordedTest {
     JsonNode p = payload(r, 0);
     assertThat(p.properties().stream().map(java.util.Map.Entry::getKey).toList())
         .containsExactly(
-            "table", "view", "change", "rawChange", "record", "version", "by", "after", "before",
+            "table", "view", "change", "rawChange", "record", "version", "by", "byDisplayName",
+            "after", "before",
             "changedAt", "eventId", "viaIntegration");
     assertThat(p.path("table").asString()).isEqualTo("orders");
     assertThat(p.path("view").isNull()).isTrue();
@@ -151,6 +154,64 @@ class SoarIntegrationDatatableInRecordedTest {
     assertThat(p.path("by").asString()).isEqualTo("helper-bot");
     assertThat(p.path("before").path("amount").asLong()).isEqualTo(1240);
     assertThat(p.path("after").path("amount").asLong()).isEqualTo(1300);
+  }
+
+  /** SOAR's recorded update, with a made-up {@code byDisplayName} added to its event. */
+  private static String updatedWithDisplayName(String json) {
+    JsonNode response = RecordedEvents.recording(D + "events-dt-updated").path("response");
+    var body = (tools.jackson.databind.node.ObjectNode) response.path("body").deepCopy();
+    var event = (tools.jackson.databind.node.ObjectNode) body.path("events").get(0);
+    event.set("byDisplayName", Json.MAPPER.readTree(json));
+    return "raw:200:" + body;
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          a person's or bot's display name | "Helper Bot" | "Helper Bot"
+          null for an outside sender       | null         | null
+          an empty string                  | ""           | null
+          something that is not a text     | 7            | null
+          """)
+  void theEventsDisplayNameIsPassedOnBesideWhoChangedTheRecord(
+      String row, String inEvent, String inPayload) {
+    soar.then(updatedWithDisplayName(inEvent));
+    var r = start(host(config("orders", null, List.of(), true), 2));
+    awaitScript();
+    JsonNode p = payload(r, 0);
+    assertThat(p.get("byDisplayName")).isEqualTo(Json.MAPPER.readTree(inPayload));
+    assertThat(p.path("by").asString()).isEqualTo("helper-bot");
+  }
+
+  /**
+   * Guards an upgrade on a SOAR whose events carry no display name: the field is null and no other
+   * field of the payload holds anything else than it did.
+   */
+  @Test
+  void aRecordChangeWithoutADisplayNameGivesNullAndLeavesEveryOtherFieldAsItWas() {
+    soar.then(D + "events-dt-updated");
+    var r = start(host(config("orders", null, List.of(), true), 2));
+    awaitScript();
+    // compared as JSON text: the values and their order, not the number classes that hold them
+    assertThat(Json.MAPPER.writeValueAsString(payload(r, 0)))
+        .isEqualTo(
+            Json.MAPPER.writeValueAsString(
+                Json.MAPPER.readTree(
+                    """
+                    {"table": "orders", "view": null, "change": "updated", "rawChange": "updated",
+                     "record": 1, "version": 2, "by": "helper-bot", "byDisplayName": null,
+                     "after": {"title": "Invoice 2026-118", "status": "open", "amount": 1300,
+                       "pin": "••••••", "note": "late fee", "#": 1,
+                       "createdAt": "2026-12-20T23:01:53.802Z", "createdBy": "anna",
+                       "updatedAt": "2026-12-20T23:01:53.839Z", "updatedBy": "helper-bot"},
+                     "before": {"title": "Invoice 2026-118", "status": "open", "amount": 1240,
+                       "pin": "••••••", "#": 1, "createdAt": "2026-12-20T23:01:53.802Z",
+                       "createdBy": "anna"},
+                     "changedAt": "2026-12-20T23:01:53.839Z", "eventId": 3,
+                     "viaIntegration": true}
+                    """)));
   }
 
   @Test

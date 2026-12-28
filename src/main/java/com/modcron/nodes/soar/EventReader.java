@@ -531,6 +531,12 @@ abstract class EventReader implements EventStream.Member {
     }
   }
 
+  /** A field of an event as text; null when it is missing, empty or not a text. */
+  protected static String textOrNull(JsonNode e, String field) {
+    String s = e.path(field).isString() ? e.path(field).asString() : "";
+    return s.isEmpty() ? null : s;
+  }
+
   /** A field of an event, copied; null when it is missing. */
   protected static JsonNode copy(JsonNode e, String field) {
     JsonNode v = e.get(field);

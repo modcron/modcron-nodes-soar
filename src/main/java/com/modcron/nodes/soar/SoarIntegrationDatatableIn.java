@@ -40,8 +40,11 @@ import tools.jackson.databind.node.ObjectNode;
             + " changes (events) switched off, a table or view SOAR does not know, or a key SOAR"
             + " refuses. It reads SOAR's event stream through the integration API (capability"
             + " events.datatables). The payload is {table, view, change, rawChange, record,"
-            + " version, by, after, before, changedAt, eventId, viaIntegration} and the tag is"
-            + " datatable. change is what happened for this node: inserted, updated, deleted or"
+            + " version, by, byDisplayName, after, before, changedAt, eventId, viaIntegration} and"
+            + " the tag is datatable. byDisplayName is the name to show for by, the name at the"
+            + " time the event was fetched: a person's display name, or a bot's name; null for"
+            + " outside senders and SOAR itself. It is also null while the SOAR server does not"
+            + " send it. Match on by, which is unchanged. change is what happened for this node: inserted, updated, deleted or"
             + " restored, or with a view entered, left or updated (in the view before and after);"
             + " rawChange is what happened to the record. after is the whole record as SOAR shows"
             + " it (its fields, #, createdAt, createdBy, updatedAt, updatedBy), null when it was"
@@ -272,6 +275,7 @@ public class SoarIntegrationDatatableIn
       p.set("record", copy(e, "record"));
       p.set("version", copy(e, "version"));
       p.set("by", copy(e, "by"));
+      p.put("byDisplayName", textOrNull(e, "byDisplayName"));
       p.set("after", copy(e, "after"));
       p.set("before", copy(e, "before"));
       p.set("changedAt", copy(e, "at"));
