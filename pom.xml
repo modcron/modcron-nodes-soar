@@ -27,6 +27,10 @@
     <!-- The plugin kit (house rules for HTTP calls), shaded into this jar under this plugin's own
          package; used by the integration nodes. -->
     <kit.version>0.1.0-SNAPSHOT</kit.version>
+    <!-- The commit of the plugin kit a release is built on, written into the jar's manifest. The kit's
+         jar does not say which commit it is, so it is named here: change it when the kit installed
+         for a release changes, or give it with -Dmodcron.kit.commit. -->
+    <modcron.kit.commit>200c6a125891426a5450613afa3da2160beb1bcd</modcron.kit.commit>
     <asm.version>9.11.1</asm.version>
     <pmd.version>7.30.0</pmd.version>
   </properties>
@@ -154,6 +158,7 @@
               <Modcron-Plugin-Name>${project.name}</Modcron-Plugin-Name>
               <Modcron-Plugin-Version>${project.version}</Modcron-Plugin-Version>
               <Modcron-Plugin-Repository>modcron/modcron-nodes-soar</Modcron-Plugin-Repository>
+              <Modcron-Kit>${modcron.kit.commit}</Modcron-Kit>
             </manifestEntries>
           </archive>
         </configuration>
