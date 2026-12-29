@@ -7,6 +7,7 @@ import com.modcron.kit.KitRequest;
 import com.modcron.kit.Why;
 import com.modcron.node.NodeError;
 import com.modcron.node.TlsTrust;
+import com.modcron.node.TriggerDisabled;
 import com.modcron.node.TriggerHost;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -126,11 +127,33 @@ final class EventStream {
    */
   static final long ANSWER_CAP = 2L * 1024 * 1024;
 
-  /** The longest wait between two polls while SOAR cannot be reached. */
-  static final Duration MAX_OUTAGE_WAIT = SoarPoller.MAX_OUTAGE_WAIT;
-
   /** The wait after a refusal that waiting will not fix by itself (a refused key, a bad request). */
   static final Duration REFUSED_WAIT = Duration.ofSeconds(60);
+
+  /**
+   * How long an entry SOAR does not know (404) is left out before it is asked for again: about a
+   * minute at first, as most are back soon, and later, with a poll SOAR may hold in between, within
+   * five minutes.
+   */
+  static volatile Duration unknownWaitFirst = Duration.ofSeconds(55);
+
+  static volatile Duration unknownWait = Duration.ofSeconds(270);
+
+  /** How long an entry is asked for at the shorter wait. */
+  static final Duration UNKNOWN_FIRST = Duration.ofMinutes(10);
+
+  /** The wait before an entry is asked for again that was first not known at this moment. */
+  static long unknownWaitNanos(long first) {
+    boolean early = System.nanoTime() - first < UNKNOWN_FIRST.toNanos();
+    return (early ? unknownWaitFirst : unknownWait).toNanos();
+  }
+
+  /**
+   * The least time from one poll to the next after an answer that brought no events although SOAR
+   * was asked to hold the poll: whatever answers like that must not be asked in a tight loop. A
+   * page with events is followed by the next poll at once.
+   */
+  static volatile Duration floor = Duration.ofSeconds(1);
 
   /** How long one event type SOAR refused (403) is left out of a shared poll; tests shorten it. */
   static volatile Duration switchedOffWait = REFUSED_WAIT;
@@ -282,8 +305,19 @@ final class EventStream {
      */
     void gap(JsonNode oldest, JsonNode current, Boolean ahead);
 
-    /** SOAR knows none of these entries (404): it leaves them out and says so. */
+    /**
+     * SOAR knows none of these entries (404): the stream leaves them out for a while, and the
+     * member says so. May be told again while it lasts.
+     */
     void unknown(Set<String> entries);
+
+    /** SOAR answered a poll that named these entries: any it did not know before, it knows now. */
+    default void known(Set<String> entries) {}
+
+    /** SOAR refused the key so often that the stream stopped polling; the words are for the alarm. */
+    default void stoppedPolling(String words) {
+      trouble(words, false);
+    }
 
     /** A poll failed; the words are for its alarm and log. */
     void trouble(String words, boolean outage);
@@ -301,18 +335,13 @@ final class EventStream {
     String lane = laneOf(m.type(), m.entries(), wildcard);
     String key = Integration.Shared.keyOf(service) + (lane.isEmpty() ? "" : " " + lane);
     EventStream s;
-    Set<String> known;
     synchronized (STREAMS) {
       s = STREAMS.get(key);
       if (s == null) {
         s = new EventStream(key, service);
         STREAMS.put(key, s);
       }
-      known = s.add(m);
-    }
-    if (!known.isEmpty()) {
-      // SOAR said these are unknown when another node asked: this one is told too, at once.
-      m.unknown(known);
+      s.add(m);
     }
     return s;
   }
@@ -348,8 +377,12 @@ final class EventStream {
   private final ReentrantLock lock = new ReentrantLock();
   private final Condition changed = lock.newCondition();
   private final List<Member> members = new ArrayList<>();
-  /** Per event type, the entries SOAR said it does not know (404). */
-  private final Map<String, Set<String>> dropped = new HashMap<>();
+  /** Per event type, the entries SOAR said it does not know (404), and when it said so. */
+  private final Map<String, Map<String, Long>> dropped = new HashMap<>();
+
+  /** Per event type, since when SOAR has not known an entry, over every time it was asked for. */
+  private final Map<String, Map<String, Long>> unknownSince = new HashMap<>();
+
   /**
    * Per event type, when SOAR last refused it (403: its capability switched off) in a poll that
    * also asked for other types: left out for {@link #switchedOffWait}, so the other nodes go on.
@@ -367,7 +400,17 @@ final class EventStream {
   private Ask polledAsk;
   private boolean wake;
   private int limit = startLimit;
-  private int outageTries;
+  /** Failed polls in a row, and how many of the last ones in a row were a refused key. */
+  private int tries;
+
+  private int refusals;
+
+  /** SOAR refused the key too often: no poll until a member joins (a reset or a deploy). */
+  private boolean gaveUp;
+
+  /** No poll before this moment, after an answer that brought no events ({@link #floor}). */
+  private long floorUntil = System.nanoTime();
+
   private long throttledSince;
   private Member lastBase;
 
@@ -376,24 +419,27 @@ final class EventStream {
     this.service = service;
   }
 
-  /** Adds a member; returns the groups it wants that SOAR already said it does not know. */
-  private Set<String> add(Member m) {
+  /**
+   * Adds a member. A person may have mended something before a reset or a deploy, so what SOAR
+   * refused before is asked again now: the entries this member wants, and the key.
+   */
+  private void add(Member m) {
     lock.lock();
     try {
       members.add(m);
       if (freshSince == 0 && m.position().fresh()) {
         freshSince = System.nanoTime();
       }
-      Set<String> hit = new TreeSet<>();
       if (m.entries() != null) {
-        hit.addAll(m.entries());
-        hit.retainAll(dropped.getOrDefault(m.type(), Set.of()));
+        dropped.computeIfAbsent(m.type(), t -> new HashMap<>()).keySet().removeAll(m.entries());
+        unknownSince.computeIfAbsent(m.type(), t -> new HashMap<>()).keySet().removeAll(m.entries());
       }
+      gaveUp = false;
+      refusals = 0;
       if (thread == null) {
         thread = Thread.ofVirtual().name("soar-events").start(this::run);
       }
       nudgeFor(m);
-      return hit;
     } finally {
       lock.unlock();
     }
@@ -509,7 +555,7 @@ final class EventStream {
       return true;
     }
     return polledAsk != null
-        && polledAsk.covers(m.type(), m.entries())
+        && polledAsk.covers(m.type(), live(m))
         && order(polledFrom) <= order(p);
   }
 
@@ -562,12 +608,13 @@ final class EventStream {
         }
         Thread.interrupted();
         ready = new ArrayList<>();
+        forgetOldUnknowns();
         for (Member m : members) {
-          if (m.ready()) {
+          if (m.ready() && !gaveUp) {
             ready.add(m);
           }
         }
-        if (ready.isEmpty() || (!wake && ready.isEmpty())) {
+        if (ready.isEmpty()) {
           wake = false;
           try {
             changed.await(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -600,7 +647,30 @@ final class EventStream {
         round(ready);
       } catch (Stopping s) {
         // a member left or stepped in: looked at again above
+      } catch (TriggerDisabled e) {
+        // A member is being stopped: the server refuses its host's calls before the member has
+        // left. The poll is every member's, so it goes on with the others.
+        pauseForALeave();
+      } catch (RuntimeException e) {
+        // Whatever it was, this thread must not end: the nodes would listen to nothing, unsaid.
+        try {
+          failed(ready, Trouble.OPERATOR, "Reading SOAR's events failed: " + Why.of(e), null);
+        } catch (Stopping | TriggerDisabled s) {
+          pauseForALeave();
+        }
       }
+    }
+  }
+
+  /** Waits a moment for a member that is being stopped to leave. */
+  private void pauseForALeave() {
+    lock.lock();
+    try {
+      changed.await(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      // looked at again by the caller
+    } finally {
+      lock.unlock();
     }
   }
 
@@ -613,7 +683,117 @@ final class EventStream {
     }
   }
 
-  private void round(List<Member> ready) {
+  /** What a member wants less what SOAR does not know now; null for every one. */
+  private Set<String> live(Member m) {
+    Set<String> all = m.entries();
+    if (all == null) {
+      return null;
+    }
+    Set<String> live = new TreeSet<>(all);
+    lock.lock();
+    try {
+      live.removeAll(dropped.getOrDefault(m.type(), Map.of()).keySet());
+    } finally {
+      lock.unlock();
+    }
+    return live;
+  }
+
+  /** Entries left out long enough are asked for again (under the lock). */
+  private void forgetOldUnknowns() {
+    long now = System.nanoTime();
+    dropped.forEach(
+        (type, d) ->
+            d.entrySet()
+                .removeIf(
+                    x ->
+                        now - x.getValue()
+                            >= unknownWaitNanos(unknownSince.get(type).get(x.getKey()))));
+  }
+
+  /** SOAR said (404) it does not know these entries of this type. */
+  private void drop(String type, Set<String> entries) {
+    lock.lock();
+    try {
+      long now = System.nanoTime();
+      for (String e : entries) {
+        dropped.computeIfAbsent(type, x -> new HashMap<>()).put(e, now);
+        unknownSince.computeIfAbsent(type, x -> new HashMap<>()).putIfAbsent(e, now);
+      }
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** Whether the shared poll leaves this entry out now, as SOAR does not know it. */
+  boolean leavesOut(String type, String entry) {
+    lock.lock();
+    try {
+      return dropped.getOrDefault(type, Map.of()).containsKey(entry);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * One page of one entry's events alone, answered at once: for a member that reads what it could
+   * not while SOAR did not know the entry. On the member's own thread and host.
+   */
+  JsonNode alone(Member m, String entry, JsonNode after, int limit) throws NodeError {
+    String filter = TYPE.equals(m.type()) ? "groups" : RECORD.equals(m.type()) ? "tables" : "names";
+    KitRequest get =
+        KitRequest.get("/events")
+            .query("types", m.type())
+            .query("after", after.isString() ? after.asString() : after.toString())
+            .query("wait", "0")
+            .query("limit", Integer.toString(limit))
+            .query(filter, entry);
+    try (KitHttp http = client(m.host(), ANSWER_GRACE);
+        KitAnswer a = http.send(get)) {
+      JsonNode j = OddAnswer.object(a, "its events", "events", true);
+      lock.lock();
+      try {
+        unknownSince.computeIfAbsent(m.type(), t -> new HashMap<>()).remove(entry);
+      } finally {
+        lock.unlock();
+      }
+      return j;
+    } catch (CallFailed f) {
+      if (f.status() == 404) {
+        drop(m.type(), Set.of(entry));
+      }
+      throw f;
+    }
+  }
+
+  /**
+   * Tells each member which of its entries SOAR does not know (one that was not ready when SOAR
+   * said so too), and leaves out the members that then have nothing to ask for: their place stays,
+   * and must not pull the shared poll back to it.
+   */
+  private List<Member> withSomethingToAsk(List<Member> ready) {
+    List<Member> asking = new ArrayList<>();
+    for (Member m : ready) {
+      Set<String> all = m.entries();
+      Set<String> live = live(m);
+      if (all != null && live.size() < all.size()) {
+        Set<String> gone = new TreeSet<>(all);
+        gone.removeAll(live);
+        m.unknown(gone);
+      }
+      if (live == null || !live.isEmpty()) {
+        asking.add(m);
+      }
+    }
+    return asking;
+  }
+
+  private void round(List<Member> all) {
+    List<Member> ready = withSomethingToAsk(all);
+    if (ready.isEmpty()) {
+      idle(Duration.ofSeconds(5));
+      return;
+    }
     List<Member> fresh = new ArrayList<>();
     for (Member m : ready) {
       if (m.position().fresh()) {
@@ -685,7 +865,7 @@ final class EventStream {
     }
     Page page = new Page(from.after(), answer.path("cursor"), asked, List.copyOf(events));
     for (Member m : ready) {
-      if (m.ready() && page.covers(m.type(), m.entries())) {
+      if (m.ready() && page.covers(m.type(), live(m))) {
         m.offer(page);
       }
     }
@@ -730,7 +910,7 @@ final class EventStream {
           // SOAR takes tables=*): every table, plus the others' entries for their view matching.
           if (RECORD.equals(t) && per.containsKey(t)) {
             Set<String> e = new TreeSet<>(per.get(t));
-            e.removeAll(dropped.getOrDefault(t, Set.of()));
+            e.removeAll(dropped.getOrDefault(t, Map.of()).keySet());
             if (!e.isEmpty()) {
               e.add(EVERY_TABLE);
               asked.put(t, e);
@@ -739,7 +919,7 @@ final class EventStream {
           continue;
         }
         Set<String> e = new TreeSet<>(per.getOrDefault(t, Set.of()));
-        e.removeAll(dropped.getOrDefault(t, Set.of()));
+        e.removeAll(dropped.getOrDefault(t, Map.of()).keySet());
         if (e.isEmpty()) {
           types.remove(t);
         } else {
@@ -765,6 +945,7 @@ final class EventStream {
       idle(REFUSED_WAIT);
       return null;
     }
+    waitForFloor();
     KitRequest get = KitRequest.get("/events").query("types", String.join(",", new TreeSet<>(ask.types())));
     if (after != null) {
       get = get.query("after", after.isString() ? after.asString() : after.toString());
@@ -781,14 +962,29 @@ final class EventStream {
     }
     Duration timeout = Duration.ofSeconds(wait).plus(ANSWER_GRACE);
     String secret = service.key().strip();
+    long asked = System.nanoTime();
     try (KitHttp http = client(host, timeout);
         KitAnswer a = http.send(get)) {
-      JsonNode j = Integration.json(a);
-      outageTries = 0;
+      JsonNode j = OddAnswer.object(a, "its events", "events", true);
+      tries = 0;
+      refusals = 0;
       throttledSince = 0;
+      if (after != null && j.path("events").isEmpty()) {
+        floorUntil = asked + Math.min(floor.toNanos(), Duration.ofSeconds(wait).toNanos());
+      }
       for (Member m : ready) {
         if (ask.types().contains(m.type())) {
           m.fine();
+          Set<String> named = ask.of(m.type());
+          if (named != null) {
+            m.known(named);
+            lock.lock();
+            try {
+              unknownSince.computeIfAbsent(m.type(), t -> new HashMap<>()).keySet().removeAll(named);
+            } finally {
+              lock.unlock();
+            }
+          }
         }
       }
       if (limit < startLimit) {
@@ -801,12 +997,15 @@ final class EventStream {
       }
       handle(f, ready, after, ask);
       return null;
+    } catch (OddAnswer e) {
+      failed(ready, Trouble.NOT_NOW, e.getMessage() + "; still trying", e.retryAfter());
+      return null;
     } catch (NodeError e) {
-      String words = Why.of(e).replace(secret, "*****");
-      for (Member m : ready) {
-        m.trouble("Reading SOAR's events failed: " + words, false);
-      }
-      idle(REFUSED_WAIT);
+      failed(
+          ready,
+          Trouble.of(e),
+          "Reading SOAR's events failed: " + Why.of(e).replace(secret, "*****"),
+          null);
       return null;
     } catch (com.modcron.node.Overloaded e) {
       // No working memory for the answer now: wait a little, nothing is lost.
@@ -826,7 +1025,7 @@ final class EventStream {
     } catch (RuntimeException notJson) {
       // the kit's words then
     }
-    if (status == 409 && body != null && body.has("current")) {
+    if (status == 409 && body != null && OddAnswer.isCursor(body.path("current"))) {
       JsonNode current = body.path("current");
       JsonNode oldest = body.path("oldest");
       // Whether the place was above SOAR's current one (a restore).
@@ -837,6 +1036,7 @@ final class EventStream {
           m.gap(oldest, current, ahead);
         }
       }
+      floorUntil = System.nanoTime() + floor.toNanos();
       return;
     }
     if (status == 404 && body != null && body.path("unknown").isArray()) {
@@ -845,24 +1045,11 @@ final class EventStream {
         unknown.add(u.asString(""));
       }
       Map<String, Set<String>> perType = unknownPerType(ask, unknown, body.path("error").asString(""));
-      lock.lock();
-      try {
-        // Each unknown entry is left out of the type that asked for it.
-        perType.forEach((t, u) -> dropped.computeIfAbsent(t, x -> new TreeSet<>()).addAll(u));
-      } finally {
-        lock.unlock();
+      if (!perType.isEmpty()) {
+        perType.forEach(this::drop); // each is left out of the type that asked for it
+        withSomethingToAsk(ready); // told now, not at the next poll
+        return;
       }
-      for (Member m : ready) {
-        Set<String> mine = m.entries();
-        if (mine != null) {
-          Set<String> hit = new TreeSet<>(mine);
-          hit.retainAll(perType.getOrDefault(m.type(), Set.of()));
-          if (!hit.isEmpty()) {
-            m.unknown(hit);
-          }
-        }
-      }
-      return;
     }
     if (status == 400 && f.answer() != null && f.answer().contains("limit") && limit > 1) {
       limit = Math.max(1, limit / 2);
@@ -888,7 +1075,7 @@ final class EventStream {
       }
       return;
     }
-    boolean outage = f.kind().outage();
+    Trouble kind = Trouble.of(f);
     String words = f.getMessage();
     if (status == 429) {
       // Right after a fast restart or deploy the old polls stay open at SOAR up to their wait:
@@ -909,19 +1096,57 @@ final class EventStream {
               + SOAR_OPEN_POLLS
               + " event polls at once: another server, or another tool, is using this key's)";
     }
-    for (Member m : ready) {
-      m.trouble(words, outage);
+    failed(ready, kind, words, f.retryAfter());
+  }
+
+  /** A poll failed: the members are told, and the wait before the next try is waited. */
+  private void failed(List<Member> ready, Trouble kind, String words, Duration retryAfter) {
+    tries++;
+    boolean stop;
+    lock.lock();
+    try {
+      refusals = kind == Trouble.SIGN_IN ? refusals + 1 : 0;
+      stop = refusals >= Trouble.REFUSALS_TO_STOP;
+      gaveUp = stop;
+    } finally {
+      lock.unlock();
     }
-    if (outage) {
-      outageTries++;
-      long seconds = Math.min(MAX_OUTAGE_WAIT.toSeconds(), 1L << Math.min(outageTries, 10));
-      Duration w = Duration.ofSeconds(seconds);
-      if (f.retryAfter() != null && f.retryAfter().compareTo(w) > 0) {
-        w = f.retryAfter();
+    if (stop) {
+      for (Member m : ready) {
+        m.stoppedPolling(STOPPED);
       }
-      idle(w);
-    } else {
-      idle(REFUSED_WAIT);
+      return;
+    }
+    for (Member m : ready) {
+      m.trouble(words, kind != Trouble.OPERATOR);
+    }
+    // A refused key or request is not asked again sooner than it was before.
+    idle(
+        kind == Trouble.SIGN_IN || kind == Trouble.OPERATOR
+            ? REFUSED_WAIT
+            : kind.wait(tries, retryAfter));
+  }
+
+  /**
+   * The alarm once the key was refused too often. Modcron shows the first 200 characters of an
+   * alarm: what brings the node back must be among them.
+   */
+  static final String STOPPED =
+      "SOAR refused the integration key "
+          + Trouble.REFUSALS_TO_STOP
+          + " times in a row, so this node has stopped polling. Put the right key in the service,"
+          + " then reset the node, or change and deploy its flow.";
+
+  /** Waits out {@link #floor} after an answer without events; a change of members does not end it. */
+  private void waitForFloor() {
+    long left = floorUntil - System.nanoTime();
+    if (left <= 0) {
+      return;
+    }
+    try {
+      Thread.sleep(Duration.ofNanos(left));
+    } catch (InterruptedException e) {
+      throw new Stopping();
     }
   }
 

@@ -39,7 +39,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " then uses it. An address another integration, a human, a bot or a group already"
             + " has is refused, in words, and the node does not start; so is an address that"
             + " another SOAR Bot In (integration) node with the same service on this server"
-            + " already uses (the alarm names it). Modcron never deactivates an address: a node"
+            + " already uses (the alarm names it); the node keeps asking, and starts once that has"
+            + " changed. Modcron never deactivates an address: a node"
             + " stopped, disabled, deleted or given another address leaves it as it is, and bots"
             + " that send to it meanwhile get \"sent\" (SOAR keeps their messages 7 days, and the"
             + " node reads them when it runs again). The node log names the addresses Modcron"
@@ -58,11 +59,11 @@ import tools.jackson.databind.node.ObjectNode;
             + " message, only this node waits and then goes on from that message. SOAR keeps"
             + " events for a limited time (7 days unless set otherwise there): after a longer"
             + " outage the node goes on from now, and its alarm says that messages were missed"
-            + " until a person resets the node or its flow is deployed. The node has no error"
-            + " output: while SOAR cannot be reached (no connection, a timeout, 429, any 5xx) it"
-            + " keeps trying, waiting longer each time but at most 15 minutes, with its alarm"
-            + " raised; a refused key (401), the capability switched off (403, named) or an"
-            + " address that is not this integration's (404) raise the alarm in words. The key"
+            + " until a person resets the node, or changes and deploys its flow. The node has no error"
+            + " output: while SOAR"
+            + EventReader.TROUBLE_HELP
+            + " Registering the address is tried again in the same way, so a node started while"
+            + " SOAR is away starts once SOAR is back. The key"
             + " never appears in a message, an error or the log.")
 public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Config> {
 
@@ -208,12 +209,14 @@ public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Co
     @Override
     protected boolean admit() {
       if (!Addresses.valid(address)) {
-        refuse(
+        failed(
             "'"
                 + address
                 + "' is not an address: lowercase words separated by hyphens, at most "
                 + Addresses.MAX_NAME
-                + " characters");
+                + " characters",
+            Trouble.OPERATOR,
+            null);
         return false;
       }
       Addresses.User first;
@@ -221,22 +224,27 @@ public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Co
         if (closed) {
           return false;
         }
-        first = Addresses.take(service, address, Addresses.User.of(host.node(), this), host);
+        first =
+            taken
+                ? null
+                : Addresses.take(service, address, Addresses.User.of(host.node(), this), host);
         taken = first == null;
       }
       if (first != null) {
-        refuse(
+        failed(
             "The address '"
                 + address
                 + "' is already used by "
                 + first.shown()
                 + " on this server: one address, one node. Choose another address, or remove"
-                + " one of the nodes");
+                + " one of the nodes",
+            Trouble.OPERATOR,
+            null);
         return false;
       }
       Addresses.Registered r = Addresses.register(host, service, address, config.description());
       if (!r.run()) {
-        refuse(r.words());
+        failed(r.words(), r.why(), r.retryAfter());
         return false;
       }
       try {
@@ -246,11 +254,6 @@ public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Co
       }
       host.log().info(r.words());
       return true;
-    }
-
-    private void refuse(String words) {
-      host.log().warn(words);
-      host.alarm(words);
     }
 
     @Override
@@ -310,7 +313,8 @@ public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Co
           ? Addresses.askAdminWords(address) + "."
           : "SOAR has no address "
               + unknown
-              + " for this integration: deploy the flow to register it again.";
+              + " for this integration: this node asks for it again by itself. Reset the node to"
+              + " register it again.";
     }
   }
 }

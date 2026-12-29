@@ -358,7 +358,7 @@ class SoarGroupInRecordedTest {
     assertThat(place(r).path("lastId").asLong()).isEqualTo(11); // SOAR's current position
     assertThat(r.host().alarm)
         .startsWith("Messages were missed")
-        .endsWith("Reset the node or deploy its flow to clear this alarm.");
+        .endsWith("Reset the node, or change and deploy its flow, to clear this alarm.");
   }
 
   @Test
@@ -371,7 +371,7 @@ class SoarGroupInRecordedTest {
     SoarGroupInTest.await(() -> soar.polls.size() >= 2, "the next poll");
     assertThat(soar.polls.get(1).get("after")).isEqualTo("8");
     assertThat(place(r).path("lastId").asLong()).isEqualTo(8); // not 1006: cleared
-    assertThat(r.host().alarm).startsWith("SOAR's event position went back");
+    assertThat(r.host().alarm).startsWith("SOAR's events went back").hasSizeLessThan(200);
   }
 
   @Test

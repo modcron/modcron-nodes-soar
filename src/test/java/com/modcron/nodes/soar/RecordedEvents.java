@@ -67,6 +67,7 @@ final class RecordedEvents implements AutoCloseable {
     server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
     server.createContext("/", this::handle);
     server.start();
+    EventStream.floor = java.time.Duration.ofMillis(10); // it answers sooner than it is asked to
   }
 
   String base() {
@@ -204,6 +205,7 @@ final class RecordedEvents implements AutoCloseable {
 
   @Override
   public void close() {
+    EventStream.floor = java.time.Duration.ofSeconds(1);
     server.stop(0);
   }
 }

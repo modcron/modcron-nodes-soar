@@ -65,13 +65,11 @@ import tools.jackson.databind.node.ObjectNode;
             + " only this node waits and then goes on from that message. SOAR keeps events for a"
             + " limited time (7 days unless set otherwise there): after a longer outage the node"
             + " goes on from now, and its alarm says that changes were missed until a person"
-            + " resets the node or its flow is deployed. The same if SOAR was restored from a"
-            + " backup. The node has no error output: while SOAR cannot be reached (no connection,"
-            + " a timeout, 429, any 5xx) it keeps trying, waiting longer each time but at most 15"
-            + " minutes, with its alarm raised (a 429 just after a restart is first tried again"
-            + " quietly for a minute); a refused key (401), the capability switched off (403,"
-            + " named) or a table or view SOAR does not know (404, named) raise the alarm in"
-            + " words. The key never appears in a message, an error or the log.")
+            + " resets the node, or changes and deploys its flow. The same if SOAR was restored from a"
+            + " backup. The node has no error output: while SOAR"
+            + EventReader.TROUBLE_HELP
+            + " A table or view SOAR does not know (404) is named and asked for again"
+            + " every minute, after 10 minutes every 5. The key never appears in a message, an error or the log.")
 public class SoarIntegrationDatatableIn
     implements TriggerNode<SoarIntegrationDatatableIn.Config> {
 
@@ -304,8 +302,8 @@ public class SoarIntegrationDatatableIn
     protected String unknownWords(String unknown) {
       return "SOAR has no "
           + unknown
-          + " (deleted or renamed?): this node sends nothing until the table and view are chosen"
-          + " again and the flow deployed.";
+          + " (deleted or renamed?): nothing is sent. Asked for again by itself, or at once"
+          + " after a reset. Gone for good: choose the table and view again and deploy the flow.";
     }
   }
 }

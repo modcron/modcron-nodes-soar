@@ -1,0 +1,640 @@
+package com.modcron.nodes.soar;
+
+import static com.modcron.nodes.soar.SoarGroupInTest.await;
+import static com.modcron.nodes.soar.SoarGroupInTest.quiet;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Context;
+import com.modcron.node.Message;
+import com.modcron.node.TriggerNode;
+import com.modcron.nodes.soar.FakeEvents.Instead;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/**
+ * The event nodes while something is wrong with SOAR or in front of it: they keep their place and
+ * their alarm, and come back by themselves with nothing lost, whatever the cause. Only a refused
+ * key ends the trying.
+ */
+class KeepsTryingTest {
+  FakeEvents soar;
+  final List<Runnable> stops = new ArrayList<>();
+
+  @BeforeEach
+  void up() throws Exception {
+    soar = new FakeEvents();
+    EventStream.waitSeconds = 1;
+    EventStream.testWait = Duration.ofMillis(50);
+    EventReader.testWait = Duration.ofMillis(50);
+    Integration.Shared.forget();
+    Addresses.forget();
+  }
+
+  @AfterEach
+  void down() {
+    stops.forEach(Runnable::run);
+    soar.close();
+    EventStream.waitSeconds = 30;
+    EventStream.testWait = null;
+    EventStream.floor = Duration.ofSeconds(1);
+    EventStream.unknownWaitFirst = Duration.ofSeconds(55);
+    EventReader.testWait = null;
+    EventReader.missedShown = Duration.ofMinutes(1);
+    await(() -> EventStream.running() == 0, "every stream ended");
+  }
+
+  <C extends Record> TestHost<C> start(TriggerNode<C> node, C config, Map<String, tools.jackson.databind.JsonNode> kept) {
+    TestHost<C> h = new TestHost<>(config);
+    h.services.put("soar", soar.service());
+    kept.forEach((k, v) -> h.context(Context.Level.NODE).set(k, v));
+    try {
+      node.start(h);
+    } catch (Exception e) {
+      throw new AssertionError(e);
+    }
+    stops.add(() -> node.stop(h));
+    return h;
+  }
+
+  TestHost<SoarGroupIn.Config> group(String... groups) {
+    return start(
+        new SoarGroupIn(),
+        new SoarGroupIn.Config("soar", List.of(groups), false, false),
+        Map.of());
+  }
+
+  TestHost<SoarGroupIn.Config> listening(String... groups) {
+    var h = group(groups);
+    awaitListening(h);
+    return h;
+  }
+
+  static void awaitListening(TestHost<?> h) {
+    await(() -> h.logLines.stream().anyMatch(l -> l.contains("from now")), "a place");
+  }
+
+  static List<String> texts(TestHost<?> h) {
+    return h.emitted.stream()
+        .map(e -> ((Message) e[1]).payload().path("text").asString())
+        .toList();
+  }
+
+  /** The polls asked after this many, as they are now: more may come while they are looked at. */
+  List<Map<String, String>> pollsFrom(int from) {
+    List<Map<String, String>> all = List.copyOf(soar.polls);
+    return all.subList(from, all.size());
+  }
+
+  // ---- an answer that is not SOAR's ----
+
+  /**
+   * Taken for a page, such an answer once lost the node its place and cleared its alarm: it went on
+   * "from now", and what was posted in between never came.
+   */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "empty 200|200|''",
+        "204|204|''",
+        "302 with no body|302|''",
+        "JSON without a cursor|200|{\"ok\":true,\"events\":[]}",
+        "JSON without events|200|{\"ok\":true,\"cursor\":5}",
+        "a null cursor|200|{\"ok\":true,\"cursor\":null,\"events\":[]}",
+        "ok false|200|{\"ok\":false,\"cursor\":5,\"events\":[]}",
+        "a list|200|[]",
+        "cut JSON|200|{\"ok\":tr",
+        "a web page|200|<html>sign in</html>"
+      })
+  void anAnswerThatIsNoPageOfEventsKeepsThePlaceAndTheAlarm(String shape, int status, String body) {
+    var h = listening("g-1");
+    soar.post("g-1", "anna", "before");
+    await(() -> texts(h).size() == 1, "the message before");
+    soar.instead.put("/events", new Instead(503, ""));
+    await(() -> h.alarm != null, "the outage's alarm");
+    int cleared = h.alarmsCleared.get();
+    int from = soar.polls.size();
+    soar.instead.put("/events", new Instead(status, body));
+    await(() -> h.alarm.contains("answered without its events"), "the alarm in these words");
+    soar.post("g-1", "anna", "during 1");
+    soar.post("g-1", "anna", "during 2");
+    await(() -> soar.polls.size() >= from + 5, "more tries");
+    assertThat(h.alarmsCleared.get()).as("the alarm stood throughout").isEqualTo(cleared);
+    assertThat(pollsFrom(from))
+        .as("asked from its place")
+        .allSatisfy(q -> assertThat(q).containsKeys("after", "wait"));
+    soar.instead.clear();
+    await(() -> texts(h).size() == 3, "what was posted meanwhile");
+    await(() -> h.alarm == null, "the alarm's end");
+    assertThat(texts(h)).containsExactly("before", "during 1", "during 2");
+    assertThat(h.failures).isEmpty();
+  }
+
+  @Test
+  void aNewNodeWhoseFirstAnswerIsNoPageWaitsWithItsAlarmAndThenStartsFromNow() {
+    soar.instead.put("/events", new Instead(204, ""));
+    var h = group("g-1");
+    await(() -> h.alarm != null && h.alarm.contains("answered without its events"), "the alarm");
+    soar.post("g-1", "anna", "before it could start");
+    assertThat(h.logLines).noneMatch(l -> l.contains("from now"));
+    soar.instead.clear();
+    awaitListening(h);
+    soar.post("g-1", "anna", "after");
+    await(() -> !h.emitted.isEmpty(), "the message");
+    assertThat(texts(h)).containsExactly("after");
+  }
+
+  // ---- how often it asks ----
+
+  /** Empty answers that come at once were once asked for again thousands of times a second. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "SOAR's own, sooner than asked|{\"ok\":true,\"cursor\":1000,\"events\":[]}",
+        "without a cursor|{\"ok\":true}"
+      })
+  void afterAnAnswerWithoutEventsTheNextPollWaits(String shape, String body) {
+    EventStream.floor = Duration.ofMillis(500);
+    EventStream.testWait = Duration.ofMillis(500);
+    listening("g-1");
+    soar.instead.put("/events", new Instead(200, body));
+    int from = soar.pollTimes.size() + 1; // the poll under way was asked before
+    await(() -> soar.pollTimes.size() >= from + 5, "five polls");
+    // From the first to the fifth: four waits. Taken together, as a poll can reach the server late.
+    assertThat(soar.pollTimes.get(from + 4) - soar.pollTimes.get(from))
+        .isGreaterThan(Duration.ofMillis(1500).toNanos());
+  }
+
+  @Test
+  void afterAPageWithEventsTheNextPollGoesAtOnce() {
+    EventStream.waitSeconds = 30;
+    EventStream.floor = Duration.ofSeconds(20);
+    var h = listening("g-1");
+    for (int i = 1; i <= 5; i++) {
+      int n = i;
+      soar.post("g-1", "anna", "m" + i);
+      await(() -> h.emitted.size() == n, "message " + n);
+    }
+  }
+
+  // ---- a refused key ----
+
+  @Test
+  void aRefusedKeyIsAskedWithFiveTimesThenNotUntilANodeIsResetWhichBringsAllBack() {
+    var one = listening("g-1");
+    int from = soar.polls.size();
+    soar.instead.put("/events", new Instead(401, "{\"ok\":false,\"error\":\"invalid integration key\"}"));
+    await(() -> one.alarm != null && one.alarm.contains("has stopped polling"), "it stops");
+    int asked = soar.polls.size();
+    assertThat(asked - from).as("the poll under way is not refused").isBetween(5, 6);
+    quiet();
+    assertThat(soar.polls).as("no sign-in more").hasSize(asked);
+    assertThat(one.alarm).as("shown whole").hasSizeLessThan(200).contains("reset the node, or change and deploy its flow");
+    assertThat(one.statusTexts).last().isEqualTo("(cleared)");
+    assertThat(one.failures).isEmpty();
+    soar.instead.clear();
+    soar.post("g-1", "anna", "meanwhile");
+    quiet();
+    assertThat(soar.polls).as("not by itself").hasSize(asked);
+    var two = group("g-2");
+    awaitListening(two);
+    await(() -> one.emitted.size() == 1 && one.alarm == null, "the first node is back too");
+    assertThat(one.statusTexts).last().isEqualTo("Listening");
+  }
+
+  // ---- the service's one poll ----
+
+  /**
+   * The poll uses the host of one of its nodes. That one being reset, or anything else going wrong
+   * there, once ended the poll of every node of the service: they said Listening and got nothing.
+   */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"the node is being stopped, true", "anything else, false"})
+  void whateverOneNodesHostRefusesTheOtherNodesOfTheServiceGoOn(String what, boolean stopping) {
+    var refuses = new java.util.concurrent.atomic.AtomicBoolean();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var h1 =
+        new TestHost<>(new SoarGroupIn.Config("soar", List.of("g-1"), false, false)) {
+          @Override
+          public java.net.http.HttpClient.Builder httpClient() {
+            if (refuses.get()) {
+              calls.incrementAndGet();
+              throw stopping
+                  ? new com.modcron.node.TriggerDisabled("this listener was stopped")
+                  : new IllegalStateException("not foreseen");
+            }
+            return super.httpClient();
+          }
+        };
+    h1.services.put("soar", soar.service());
+    var first = new SoarGroupIn();
+    first.start(h1);
+    stops.add(() -> first.stop(h1));
+    awaitListening(h1);
+    var other = listening("g-2");
+    refuses.set(true);
+    soar.post("g-2", "anna", "ends the held poll");
+    await(() -> calls.get() > 0, "a poll with the refusing host");
+    if (!stopping) {
+      await(() -> other.alarm != null && other.alarm.contains("not foreseen"), "the alarm says so");
+      refuses.set(false);
+    } else {
+      first.stop(h1);
+    }
+    soar.post("g-2", "anna", "after");
+    await(() -> texts(other).contains("after"), "the other node goes on");
+    await(() -> other.alarm == null, "no alarm is left");
+  }
+
+  // ---- what SOAR does not know ----
+
+  @Test
+  void aGroupThatIsBackIsFollowedAgainByItselfFromWhereItStopped() {
+    soar.group("g-9", "away");
+    var h = listening("g-9");
+    var other = listening("g-1");
+    EventStream.unknownWaitFirst = Duration.ofMillis(700);
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null && h.alarm.startsWith("SOAR has no group"), "its alarm");
+    assertThat(h.alarm).as("shown whole").hasSizeLessThan(200).endsWith("deploy the flow.");
+    long moved = soar.post("g-1", "anna", "the other node goes on");
+    await(() -> other.emitted.size() == 1, "the other node's message");
+    soar.group("g-9", "away");
+    soar.post("g-9", "anna", "since it is back");
+    await(() -> h.emitted.size() == 1, "its message");
+    await(() -> h.alarm == null, "the alarm's end");
+    assertThat(other.emitted).as("nothing twice").hasSize(1);
+    assertThat(other.alarm).isNull();
+    assertThat(moved).isPositive();
+  }
+
+  /** A node with nothing to ask for: its place must neither hold the others back nor move on. */
+  @Test
+  void whileAGroupIsUnknownItsNodesPlaceStaysAndDoesNotPullTheSharedPollBack() {
+    soar.group("g-9", "away");
+    var h = listening("g-9");
+    var other = listening("g-1");
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null, "its alarm");
+    var place = h.context(Context.Level.NODE).get(SoarGroupIn.PLACE_KEY);
+    long id = soar.post("g-1", "anna", "one");
+    await(() -> other.emitted.size() == 1, "the message");
+    int from = soar.polls.size() + 1;
+    await(() -> soar.polls.size() >= from + 2, "two polls more");
+    assertThat(pollsFrom(from))
+        .allSatisfy(q -> assertThat(Long.parseLong(q.get("after"))).isGreaterThanOrEqualTo(id));
+    assertThat(h.context(Context.Level.NODE).get(SoarGroupIn.PLACE_KEY)).isEqualTo(place);
+  }
+
+  /**
+   * A node has one place for all its groups, and it moves on with the others while SOAR does not
+   * know one of them: what was posted in that one until the node asked for it again never came.
+   */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"left alone", "reset", "stopped before SOAR has it again"})
+  void whatWasPostedInAGroupThatIsBackBeforeItIsAskedForAgainComesOnceAndInOrder(String how) {
+    soar.group("g-9", "away");
+    EventStream.unknownWaitFirst = how.equals("left alone") ? Duration.ofMillis(1500) : Duration.ofHours(1);
+    var c = new SoarGroupIn.Config("soar", List.of("g-9", "g-1"), false, false);
+    var node = new SoarGroupIn();
+    var h = start(node, c, Map.of());
+    awaitListening(h);
+    soar.post("g-9", "anna", "a1");
+    await(() -> h.emitted.size() == 1, "the message before");
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null, "its alarm");
+    soar.post("g-1", "anna", "b1");
+    await(() -> h.emitted.size() == 2, "the other group goes on");
+    var last = h;
+    if (how.startsWith("stopped")) {
+      node.stop(h);
+    }
+    soar.group("g-9", "away");
+    soar.post("g-9", "anna", "a2");
+    soar.post("g-1", "anna", "b2");
+    if (!how.startsWith("stopped")) {
+      await(() -> h.emitted.size() == 3, "the other group's next");
+    }
+    soar.post("g-9", "anna", "a3");
+    if (!how.equals("left alone")) {
+      node.stop(h);
+      last = start(new SoarGroupIn(), c, kept(h));
+    }
+    var now = last;
+    soar.post("g-9", "anna", "a4");
+    List<String> all = new ArrayList<>();
+    await(
+        () -> {
+          all.clear();
+          all.addAll(texts(h));
+          if (now != h) {
+            all.addAll(texts(now));
+          }
+          return all.size() >= 6 && now.alarm == null;
+        },
+        "all of them, and the alarm's end");
+    quiet();
+    assertThat(all.stream().filter(t -> t.startsWith("a"))).containsSubsequence("a1", "a2", "a3", "a4");
+    assertThat(texts(now).size() + (now == h ? 0 : texts(h).size())).as("nothing twice").isEqualTo(6);
+    assertThat(now.logLines).noneMatch(l -> l.contains("may have been missed"));
+    await(() -> now.context(Context.Level.NODE).get(EventReader.BEHIND_KEY) == null, "nothing left to read");
+  }
+
+  /** The shared poll goes back for a node that is further behind: what was read alone is skipped. */
+  @Test
+  void whatWasReadAfterwardsDoesNotComeAgainWithAPollFromFurtherBack() {
+    soar.group("g-9", "away");
+    long old = soar.current();
+    EventStream.unknownWaitFirst = Duration.ofMillis(1500);
+    var h = listening("g-9", "g-1");
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null, "its alarm");
+    soar.group("g-9", "away");
+    soar.post("g-1", "anna", "b1");
+    await(() -> h.emitted.size() == 1, "the other group's");
+    soar.post("g-9", "anna", "a1");
+    await(() -> h.emitted.size() == 2, "read afterwards");
+    var behind =
+        start(
+            new SoarGroupIn(),
+            new SoarGroupIn.Config("soar", List.of("g-9"), false, false),
+            savedBy08(old));
+    await(() -> behind.emitted.size() == 1, "the other node's");
+    quiet();
+    assertThat(texts(h)).containsExactly("b1", "a1");
+  }
+
+  /** What SOAR no longer keeps cannot be read: the alarm says from when, and the rest comes. */
+  @Test
+  void whatSoarNoLongerKeepsIsToldAndTheRestIsRead() {
+    soar.group("g-9", "away");
+    EventStream.unknownWaitFirst = Duration.ofMillis(1500);
+    EventReader.missedShown = Duration.ofMillis(1500);
+    var h = listening("g-9", "g-1");
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null, "its alarm");
+    soar.group("g-9", "away");
+    long gone = soar.post("g-9", "anna", "no longer kept");
+    soar.post("g-9", "anna", "kept");
+    soar.post("g-1", "anna", "b1");
+    await(() -> h.emitted.size() == 1, "the other group's");
+    soar.forgetUpTo(gone);
+    await(() -> h.alarm != null && h.alarm.startsWith("Messages between"), "the alarm in these words");
+    assertThat(h.alarm).hasSizeLessThan(200).contains("may have been missed in away (g-9)");
+    await(() -> h.emitted.size() == 2, "the rest");
+    assertThat(texts(h)).containsExactly("b1", "kept");
+    long shown = System.nanoTime();
+    soar.post("g-1", "anna", "a good poll at once");
+    await(() -> h.alarm == null, "the alarm's end");
+    assertThat(System.nanoTime() - shown).as("it can be read").isGreaterThan(Duration.ofMillis(700).toNanos());
+  }
+
+  @Test
+  void whatCannotBeReadAfterwardsInFiveTriesIsTold() {
+    soar.group("g-9", "away");
+    EventStream.unknownWaitFirst = Duration.ofMillis(300);
+    var h = listening("g-9", "g-1");
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null, "its alarm");
+    soar.post("g-1", "anna", "b1");
+    await(() -> h.emitted.size() == 1, "the other group's");
+    soar.atOnceStatus = 503;
+    soar.group("g-9", "away");
+    await(() -> h.alarm != null && h.alarm.startsWith("Messages between"), "the alarm in these words");
+    assertThat(List.copyOf(soar.polls).stream().filter(q -> "0".equals(q.get("wait")))).hasSize(5);
+    soar.post("g-9", "anna", "new");
+    await(() -> h.emitted.size() == 2, "it is followed again");
+    assertThat(h.context(Context.Level.NODE).get(EventReader.BEHIND_KEY)).isNull();
+  }
+
+  @Test
+  void anEntryIsAskedForEveryMinuteAtFirstAndLaterEveryFiveMinutes() {
+    long now = System.nanoTime();
+    assertThat(Duration.ofNanos(EventStream.unknownWaitNanos(now))).isLessThan(Duration.ofMinutes(1));
+    assertThat(Duration.ofNanos(EventStream.unknownWaitNanos(now - Duration.ofMinutes(9).toNanos())))
+        .isLessThan(Duration.ofMinutes(1));
+    assertThat(Duration.ofNanos(EventStream.unknownWaitNanos(now - Duration.ofMinutes(11).toNanos())))
+        .isBetween(Duration.ofMinutes(4), Duration.ofMinutes(5));
+  }
+
+  /** The place SOAR plugin 0.8 saved, in its own words, with nothing about unknown groups. */
+  private Map<String, tools.jackson.databind.JsonNode> savedBy08(long after) {
+    var m = new java.util.HashMap<String, tools.jackson.databind.JsonNode>();
+    m.put(
+        "streamPosition",
+        Json.MAPPER.readTree(
+            "{\"v\":1,\"soar\":\"%s\",\"after\":%d,\"lastId\":%d}"
+                .formatted(soar.base() + FakeEvents.API, after, after)));
+    m.put("groupIds", Json.MAPPER.readTree("{\"g-1\":\"g-1\",\"g-9\":\"g-9\"}"));
+    m.put("groupNames", Json.MAPPER.readTree("{\"g-1\":\"client-x\",\"g-9\":\"away\"}"));
+    return m;
+  }
+
+  @Test
+  void aContextSavedByVersion08GoesOnWhereItStoppedWithoutAWordAboutAGap() {
+    soar.group("g-9", "away");
+    long place = soar.post("g-1", "anna", "taken before the update");
+    soar.post("g-9", "anna", "during the update");
+    var h =
+        start(
+            new SoarGroupIn(),
+            new SoarGroupIn.Config("soar", List.of("g-1", "g-9"), false, false),
+            savedBy08(place));
+    await(() -> !h.emitted.isEmpty(), "the message");
+    quiet();
+    assertThat(texts(h)).containsExactly("during the update");
+    assertThat(h.alarms).isEmpty();
+    assertThat(h.logLines).noneMatch(l -> l.contains("may have been missed"));
+  }
+
+  /** The key and its shape are saved state: a later version must read what this one wrote. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "left out when it stopped|{'since':'2026-12-01T10:00:00.123Z','place':PLACE}|3",
+        "part-way through reading it|{'since':'2026-12-01T10:00:00Z','place':PLACE,'until':UNTIL}|3",
+        "of another SOAR|{'since':'2026-12-01T10:00:00Z','place':{'v':1,'soar':'http://x','after':1,'lastId':1}}|1",
+        "a time that is none|{'since':'soon','place':PLACE}|1",
+        "no object|7|1"
+      })
+  void whatWasLeftToReadIsReadAfterAStartAndWhatIsNotThisPluginsIsLeftOut(
+      String shape, String behind, int come) {
+    soar.group("g-9", "away");
+    long from = soar.current();
+    soar.post("g-9", "anna", "a1");
+    soar.post("g-9", "anna", "a2");
+    long until = soar.post("g-1", "anna", "taken before the stop");
+    var kept = savedBy08(until);
+    String place = savedBy08(from).get("streamPosition").toString();
+    kept.put(
+        "behind",
+        Json.MAPPER.readTree(
+            "{\"g-9\":"
+                + behind.replace('\'', '"').replace("PLACE", place).replace("UNTIL", "" + until)
+                + "}"));
+    soar.post("g-9", "anna", "a3");
+    var h =
+        start(
+            new SoarGroupIn(),
+            new SoarGroupIn.Config("soar", List.of("g-1", "g-9"), false, false),
+            kept);
+    await(() -> h.emitted.size() >= come, "them");
+    quiet();
+    assertThat(texts(h)).isEqualTo(come == 3 ? List.of("a1", "a2", "a3") : List.of("a3"));
+    assertThat(h.alarms).isEmpty();
+  }
+
+  /** The stream once remembered what SOAR did not know as long as any node of the service ran. */
+  @Test
+  void aResetAsksAgainAtOnceWhileAnotherNodeOfTheServiceRuns() {
+    soar.group("g-9", "away");
+    var node = new SoarGroupIn();
+    var c = new SoarGroupIn.Config("soar", List.of("g-9"), false, false);
+    var h = start(node, c, Map.of());
+    awaitListening(h);
+    listening("g-1");
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null, "its alarm");
+    soar.group("g-9", "away");
+    node.stop(h);
+    var again = start(new SoarGroupIn(), c, kept(h));
+    soar.post("g-9", "anna", "after the reset");
+    await(() -> again.emitted.size() == 1, "its message");
+    assertThat(again.alarm).isNull();
+  }
+
+  private static Map<String, tools.jackson.databind.JsonNode> kept(TestHost<?> h) {
+    var m = new java.util.HashMap<String, tools.jackson.databind.JsonNode>();
+    for (String k : List.of(
+            SoarGroupIn.PLACE_KEY,
+            SoarGroupIn.GROUPS_KEY,
+            SoarGroupIn.NAMES_KEY,
+            EventReader.BEHIND_KEY)) {
+      var v = h.context(Context.Level.NODE).get(k);
+      if (v != null) {
+        m.put(k, v);
+      }
+    }
+    return m;
+  }
+
+  // ---- while a node starts ----
+
+  @Test
+  void aGroupNameSoarDoesNotHaveYetIsLookedUpAgainAndReadFromItsFirstMessage() {
+    EventStream.unknownWaitFirst = Duration.ofMillis(1500);
+    var h = listening("later", "g-1");
+    await(() -> h.alarm != null && h.alarm.startsWith("SOAR has no group later"), "its alarm");
+    soar.group("g-9", "later");
+    soar.post("g-9", "anna", "first");
+    soar.post("g-1", "anna", "the other group's");
+    await(() -> h.emitted.size() == 1, "the other group's");
+    soar.post("g-9", "anna", "second");
+    await(() -> h.emitted.size() == 3, "both");
+    assertThat(texts(h)).containsExactly("the other group's", "first", "second");
+    await(() -> h.alarm == null, "the alarm's end");
+  }
+
+  /** An empty list of groups once read as "SOAR has no such group", and the node stopped. */
+  @Test
+  void anAnswerWithoutTheGroupsIsNotTakenForAnUnknownGroup() {
+    soar.instead.put("/groups", new Instead(204, ""));
+    var h = group("client-x");
+    await(() -> h.alarm != null && h.alarm.contains("answered without its groups"), "the alarm");
+    assertThat(h.alarms).noneMatch(a -> a.contains("has no group"));
+    soar.instead.clear();
+    awaitListening(h);
+    await(() -> h.alarm == null, "the alarm's end");
+  }
+
+  @Test
+  void aSoarTooOldForEventsIsAskedAgainSoAnUpdateOfSoarIsEnough() {
+    soar.version = "1.4.12";
+    soar.capabilityOn = false;
+    var h = group();
+    await(() -> h.alarm != null && h.alarm.contains("has no events"), "the alarm");
+    soar.version = "1.4.13";
+    soar.capabilityOn = true;
+    Integration.Shared.forget(); // SOAR's answer is kept a minute
+    awaitListening(h);
+    await(() -> h.alarm == null, "the alarm's end");
+  }
+
+  /** Registering the address was once tried only at the start: SOAR away then ended the node. */
+  @ParameterizedTest(name = "{0}, start check answered: {3}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "500|500|''|false",
+        "503|503|''|true",
+        "204|204|''|true",
+        "empty 200|200|''|false",
+        "a web page|200|<html>starting</html>|true"
+      })
+  void anAddressIsRegisteredOnceSoarIsBack(String shape, int status, String body, boolean checked) {
+    soar.instead.put(checked ? "/addresses" : "/", new Instead(status, body));
+    var h =
+        start(
+            new SoarIntegrationBotIn(),
+            new SoarIntegrationBotIn.Config("soar", "ticket-intake", null),
+            Map.of());
+    await(() -> h.alarm != null && h.alarm.contains("Registering the address"), "the alarm");
+    quiet();
+    assertThat(h.alarm).as("it stands").isNotNull();
+    soar.instead.clear();
+    Integration.Shared.forget();
+    awaitListening(h);
+    await(() -> h.alarm == null, "the alarm's end");
+    soar.botSend("ticket-intake", "scout", "hello");
+    await(() -> h.emitted.size() == 1, "the message");
+    assertThat(h.failures).isEmpty();
+  }
+
+  /** Counted as calls, not as tries: each call with a refused key is a sign-in. */
+  @ParameterizedTest(name = "refused: {0}")
+  @CsvSource({"/", "/addresses"})
+  void aKeyRefusedAsANodeStartsIsSentFiveTimesAndTheAlarmSaysItStopped(String calls) {
+    soar.instead.put(calls, new Instead(401, "{\"ok\":false}"));
+    long kept = Addresses.FAILED_FOR;
+    Addresses.FAILED_FOR = 0;
+    stops.add(() -> Addresses.FAILED_FOR = kept);
+    var h =
+        start(
+            new SoarIntegrationBotIn(),
+            new SoarIntegrationBotIn.Config("soar", "ticket-intake", null),
+            Map.of());
+    await(() -> h.alarm != null && h.alarm.contains("has stopped polling"), "it stops");
+    quiet();
+    assertThat(h.alarm).contains("has stopped polling");
+    // SOAR's capabilities are shared for some seconds, a failure too: fewer calls than tries here.
+    assertThat(soar.insteadGiven.get()).isBetween(calls.equals("/") ? 1 : 5, 5);
+    assertThat(soar.polls).isEmpty();
+  }
+
+  @Test
+  void anAddressAnotherNodeUsesIsTakenOnceThatNodeIsGone() {
+    var c = new SoarIntegrationBotIn.Config("soar", "ticket-intake", null);
+    var first = new SoarIntegrationBotIn();
+    var h1 = start(first, c, Map.of());
+    awaitListening(h1);
+    var second = new SoarIntegrationBotIn();
+    var h2 = new TestHost<>(c);
+    h2.services.put("soar", soar.service());
+    h2.info = new com.modcron.node.NodeInfo("n2", "Second", "soar-integration-bot-in", "f2", "Flow 2", "ns1", "Namespace");
+    second.start(h2);
+    stops.add(() -> second.stop(h2));
+    await(() -> h2.alarm != null && h2.alarm.contains("already used by"), "its alarm");
+    first.stop(h1);
+    awaitListening(h2);
+    await(() -> h2.alarm == null, "the alarm's end");
+  }
+}

@@ -76,13 +76,13 @@ import tools.jackson.databind.node.ObjectNode;
             + " goes on from that message; the other nodes on the service go on. SOAR keeps"
             + " events for a limited time (7 days unless set otherwise there): after a longer"
             + " outage the node goes on from now, and its alarm says that events were missed"
-            + " until a person resets the node or its flow is deployed. The same if SOAR was"
+            + " until a person resets the node, or changes and deploys its flow. The same if SOAR was"
             + " restored from a backup. The node has no error output: while SOAR"
-            + " cannot be reached (no connection, a timeout, 429, any 5xx) it keeps trying,"
-            + " waiting longer each time but at most 15 minutes, with its alarm raised (a 429 just"
-            + " after a restart is first tried again quietly for a minute); a refused"
-            + " key (401), the capability switched off (403, named) or a group SOAR does not know"
-            + " (404, named: it is left out, the other groups go on) raise the alarm in words."
+            + EventReader.TROUBLE_HELP
+            + " A group SOAR does not know (404) is named and left out, the other groups go on, and"
+            + " it is asked for again every minute, after 10 minutes every 5; when SOAR has it"
+            + " again, what was posted there meanwhile is read first. If that cannot be read any"
+            + " more, the alarm says for a minute from when to when, and the log keeps it."
             + " The key never appears in a message, an error or the log.")
 public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
 
@@ -323,7 +323,13 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
         try {
           list = groupList();
         } catch (NodeError e) {
-          trouble("Looking up the groups failed: " + Why.of(e).replace(service.key().strip(), "*****"), false);
+          failed(
+              "Looking up the groups failed: " + Why.of(e).replace(service.key().strip(), "*****"),
+              Trouble.of(e),
+              Trouble.retryAfter(e));
+          return false;
+        } catch (Overloaded e) {
+          failed("Looking up the groups was put off: " + Why.of(e), Trouble.NOT_NOW, null);
           return false;
         }
         for (String g : open) {
@@ -332,6 +338,9 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
             missing.add(g);
           } else {
             ids.put(g, id);
+            if (!id.equals(g)) {
+              found(g, id);
+            }
           }
         }
         ObjectNode keep = Json.MAPPER.createObjectNode();
@@ -353,17 +362,16 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     private JsonNode groupList() throws NodeError {
       try (KitHttp http =
               KitHttp.of(host, soar, com.modcron.node.TlsTrust.VERIFIED)
-                  .waits(this::pause)
                   .service(Integration.SOAR)
                   .timeout(Duration.ofSeconds(30))
-                  .maxTries(3)
+                  .maxTries(1)
                   .secret(service.key().strip())
                   .secretHeader("Authorization", "Bearer " + service.key().strip())
                   .header("Accept", "application/json")
                   .errorWords(Integration::words)
                   .build();
           KitAnswer a = http.send(KitRequest.get("/groups"))) {
-        return Integration.json(a);
+        return OddAnswer.object(a, "its groups", "groups", false);
       } catch (IllegalArgumentException e) {
         throw new NodeError("The SOAR address is not usable: " + Why.of(e));
       }
@@ -398,8 +406,8 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     protected String unknownWords(String unknown) {
       return "SOAR has no group "
           + unknown
-          + " (deleted?): this node leaves it out and follows the others. Choose the groups"
-          + " again and deploy the flow.";
+          + " (deleted?): left out, the others go on. Asked for again by itself, or at once"
+          + " after a reset. Gone for good: choose the groups again and deploy the flow.";
     }
 
     /** Whether an event goes into the flow; a rename note refreshes the group's name either way. */

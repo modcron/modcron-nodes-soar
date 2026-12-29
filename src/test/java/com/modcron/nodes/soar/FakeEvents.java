@@ -38,7 +38,8 @@ final class FakeEvents implements AutoCloseable {
   private final ReentrantLock lock = new ReentrantLock();
   private final Condition more = lock.newCondition();
   private final List<ObjectNode> events = new ArrayList<>();
-  private final Map<String, ObjectNode> groups = new LinkedHashMap<>();
+  private final Map<String, ObjectNode> groups =
+      java.util.Collections.synchronizedMap(new LinkedHashMap<>());
   private long current = 1000;
   private long oldest = 0;
   private boolean closing;
@@ -52,6 +53,21 @@ final class FakeEvents implements AutoCloseable {
 
   /** Whether this SOAR knows the events capability at all. */
   volatile boolean knowsEvents = true;
+
+  /** What answers instead of SOAR: a status and a body, sent as it is. */
+  record Instead(int status, String body) {}
+
+  /** When set, every call whose path (after the API's base) starts with the key gets it. */
+  final Map<String, Instead> instead = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** When set, polls that ask for an answer at once ({@code wait=0}) get this status. */
+  volatile int atOnceStatus;
+
+  /** How many calls got an answer of {@link #instead}. */
+  final AtomicInteger insteadGiven = new AtomicInteger();
+
+  /** When each /events request came, by {@link System#nanoTime}. */
+  final List<Long> pollTimes = new CopyOnWriteArrayList<>();
 
   /** Every /events request's query, decoded. */
   final List<Map<String, String>> polls = new CopyOnWriteArrayList<>();
@@ -179,6 +195,11 @@ final class FakeEvents implements AutoCloseable {
     groups.put(id, g);
   }
 
+  /** SOAR no longer has the group: a poll that names it gets the 404, a held one is answered. */
+  void withoutGroup(String id) {
+    groups.remove(id);
+  }
+
   /** A group is renamed: its former name kept, and a system note posted in it. */
   long rename(String id, String to) {
     ObjectNode g = groups.get(id);
@@ -286,6 +307,21 @@ final class FakeEvents implements AutoCloseable {
         return;
       }
       Map<String, String> q = query(ex.getRequestURI().getRawQuery());
+      for (var e : instead.entrySet()) {
+        if (path.startsWith(API + e.getKey())) {
+          insteadGiven.incrementAndGet();
+          if (e.getKey().equals("/events")) {
+            polls.add(q);
+            pollTimes.add(System.nanoTime());
+          }
+          byte[] b = e.getValue().body().getBytes(StandardCharsets.UTF_8);
+          ex.sendResponseHeaders(e.getValue().status(), b.length == 0 ? -1 : b.length);
+          if (b.length > 0) {
+            ex.getResponseBody().write(b);
+          }
+          return;
+        }
+      }
       switch (path) {
         case API + "/capabilities" ->
             send(ex, capabilitiesFail ? 500 : 200, capabilitiesFail ? "{\"ok\":false}" : capabilities());
@@ -423,6 +459,7 @@ final class FakeEvents implements AutoCloseable {
   private void events(HttpExchange ex, Map<String, String> q)
       throws IOException, InterruptedException {
     polls.add(q);
+    pollTimes.add(System.nanoTime());
     int now = open.incrementAndGet();
     mostOpen.accumulateAndGet(now, Math::max);
     try {
@@ -430,6 +467,10 @@ final class FakeEvents implements AutoCloseable {
         tooMany.incrementAndGet();
         ex.getResponseHeaders().add("Retry-After", "1");
         send(ex, 429, "{\"ok\":false,\"error\":\"too many open event polls\",\"limit\":16}");
+        return;
+      }
+      if (atOnceStatus != 0 && "0".equals(q.get("wait"))) {
+        send(ex, atOnceStatus, "{\"ok\":false}");
         return;
       }
       Set<String> types =

@@ -393,7 +393,15 @@ final class Integration {
         Outcome o;
         try (KitHttp c = client(host, s, CHECK_TIMEOUT, 1);
             KitAnswer a = c.send(KitRequest.get("/capabilities"))) {
-          o = new Outcome(json(a), null, System.nanoTime());
+          if (isPage(a)) {
+            // At a node's start most likely a wrong address: these words say to check it.
+            throw new NodeError(webPage(a.status(), bytes(a.size())));
+          }
+          o =
+              new Outcome(
+                  OddAnswer.object(a, "its capabilities", "capabilities", false),
+                  null,
+                  System.nanoTime());
         } catch (NodeError e) {
           o = new Outcome(null, e, System.nanoTime());
         }

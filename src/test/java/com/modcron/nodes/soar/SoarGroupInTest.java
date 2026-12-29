@@ -173,7 +173,8 @@ class SoarGroupInTest {
     await(() -> again.host().emitted.size() == 1, "the message after the gap");
     quiet();
     assertThat(texts(again)).containsExactly("after the gap");
-    assertThat(again.host().alarm).contains("Reset the node or deploy its flow to clear this alarm");
+    assertThat(again.host().alarm).as("shown whole").hasSizeLessThan(200);
+    assertThat(again.host().alarm).contains("Reset the node, or change and deploy its flow, to clear this alarm");
     assertThat(place(again).path("lastId").asLong()).isGreaterThan(missedTo);
   }
 
@@ -416,24 +417,28 @@ class SoarGroupInTest {
   }
 
   @Test
-  void aGroupSoarDoesNotKnowIsNotAskedForAgainWhenAnotherNodeJoinsWithIt() {
-    // The stream remembers SOAR's unknown groups, so a node that joins later with
-    // the same id (kept from an earlier start) does not bring the 404 back for everyone, gets
-    // its other groups (it got nothing before the fix), and is told in its own alarm.
+  void aGroupSoarDoesNotKnowIsAskedForOnceMoreWhenAnotherNodeJoinsWithIt() {
+    // A node that joins may be a reset after someone mended the group in SOAR, so SOAR is asked
+    // again; still unknown, the group is left out again, and the node gets its other groups.
     TestHost<SoarGroupIn.Config> a = host(config(List.of("g-1", "g-9")));
     keptIds(a, "{\"g-1\":\"g-1\",\"g-9\":\"g-9\"}");
     Running first = start(a);
     await(() -> first.host().alarm != null && first.host().alarm.contains("g-9"), "its alarm");
     TestHost<SoarGroupIn.Config> b = host(config(List.of("g-9", "g-2")));
     keptIds(b, "{\"g-9\":\"g-9\",\"g-2\":\"g-2\"}");
-    int from = soar.polls.size();
+    int joined = soar.polls.size();
     Running second = start(b);
     awaitPlace(second);
+    await(() -> second.host().alarm != null, "its alarm");
+    int from = soar.polls.size();
+    assertThat(List.copyOf(soar.polls).subList(joined, from))
+        .anySatisfy(q -> assertThat(q.getOrDefault("groups", "")).contains("g-9"));
     soar.post("g-2", "anna", "for the second");
     soar.post("g-1", "anna", "for the first");
     await(() -> second.host().emitted.size() == 1 && first.host().emitted.size() == 1, "both");
     quiet();
-    for (var q : soar.polls.subList(from, soar.polls.size())) {
+    var polls = List.copyOf(soar.polls); // more may come while they are looked at
+    for (var q : polls.subList(from, polls.size())) {
       assertThat(q.getOrDefault("groups", "")).doesNotContain("g-9");
     }
     assertThat(second.host().alarm).startsWith("SOAR has no group").contains("g-9");

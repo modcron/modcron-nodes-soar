@@ -301,16 +301,18 @@ class SoarIntegrationDatatableInRecordedTest {
   }
 
   @Test
-  void aNodeJoiningLaterWithAViewSoarDoesNotKnowIsToldAtOnceAndNotAskedFor() {
+  void aNodeJoiningLaterWithAViewSoarStillDoesNotKnowIsToldAndItIsLeftOutAgain() {
     soar.then(D + "events-dt-404-unknown-view-and-table");
     soar.when = q -> "nope,orders:Closed,orders:Open".equals(q.get("tables"));
     start(host(config("orders", "Closed", List.of(), false), 8));
     start(host(config("nope", null, List.of(), false), 8));
     var fine = start(host(config("orders", "Open", List.of(), false), 8));
     awaitScript();
-    soar.when = null;
+    soar.then(D + "events-dt-404-unknown-view-and-table");
+    soar.when = q -> "orders:Closed,orders:Open".equals(q.get("tables"));
     var late = start(host(config("orders", "Closed", List.of(), false), 8));
-    SoarGroupInTest.await(() -> late.host().alarm != null, "its alarm at once");
+    awaitScript();
+    SoarGroupInTest.await(() -> late.host().alarm != null, "its alarm");
     assertThat(late.host().alarm).startsWith("SOAR has no view 'Closed' of table 'orders'");
     int from = soar.polls.size();
     SoarGroupInTest.quiet();
@@ -594,16 +596,17 @@ class SoarIntegrationDatatableInRecordedTest {
   }
 
   @Test
-  void besideEveryTableAnUnknownTableIsNotAskedForAgainWhenAnotherNodeJoinsWithIt() {
+  void besideEveryTableAnUnknownTableIsLeftOutAgainWhenAnotherNodeJoinedWithIt() {
     EventStream.wildcardForTests = true;
     soar.then(D + "events-dt-star-404-unknown-table");
     soar.when = q -> "*,invoices".equals(q.get("tables"));
     start(host(config(null, null, List.of(), false), 0));
     start(host(config("invoices", null, List.of(), false), 0));
     awaitScript();
-    soar.when = null;
+    soar.then(D + "events-dt-star-404-unknown-table");
     var late = start(host(config("invoices", null, List.of(), false), 0));
-    SoarGroupInTest.await(() -> late.host().alarm != null, "its alarm at once");
+    awaitScript();
+    SoarGroupInTest.await(() -> late.host().alarm != null, "its alarm");
     int from = soar.polls.size();
     SoarGroupInTest.quiet();
     for (var q : soar.polls.subList(from, soar.polls.size())) {

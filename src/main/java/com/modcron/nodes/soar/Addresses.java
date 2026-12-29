@@ -205,7 +205,7 @@ final class Addresses {
     Outcome o;
     try (KitHttp c = Integration.client(host, s, Integration.CHECK_TIMEOUT, 1);
         KitAnswer a = c.send(KitRequest.get("/addresses"))) {
-      o = new Outcome(Integration.json(a), null, System.nanoTime());
+      o = new Outcome(OddAnswer.object(a, "its addresses", "addresses", false), null, System.nanoTime());
     } catch (NodeError e) {
       o = new Outcome(null, e, System.nanoTime());
     } catch (com.modcron.node.Overloaded e) {
@@ -241,8 +241,24 @@ final class Addresses {
 
   // ---- registering ----
 
-  /** What registering at start came to: run (with what to log), or the words of the alarm. */
-  record Registered(boolean run, String words) {}
+  /**
+   * What registering at start came to: run (with what to log), or the words of the alarm, with the
+   * kind of failure, which says when to try again.
+   */
+  record Registered(boolean run, String words, Trouble why, java.time.Duration retryAfter) {
+    static Registered ok(String words) {
+      return new Registered(true, words, null, null);
+    }
+
+    /** A person must change something in SOAR or in the node. */
+    static Registered refused(String words) {
+      return new Registered(false, words, Trouble.OPERATOR, null);
+    }
+
+    static Registered failed(String words, NodeError e) {
+      return new Registered(false, words, Trouble.of(e), Trouble.retryAfter(e));
+    }
+  }
 
   /**
    * Registers the address for the integration, so bots can message it. With Manage its addresses
@@ -272,6 +288,9 @@ final class Addresses {
       if (manageOff(e)) {
         return useWithoutManage(host, s, address, null);
       }
+      if (Trouble.of(e) == Trouble.SIGN_IN) {
+        return refused(e, address); // not one call more with this key now: each is a sign-in
+      }
       had = null; // asked again by the POST below, whose answer says what is wrong
     }
     if (had != null && had.path("active").asBoolean(false)) {
@@ -283,8 +302,12 @@ final class Addresses {
       body.put("description", wanted);
     }
     JsonNode answer;
-    try (KitHttp c = Integration.client(host, s, Integration.CHECK_TIMEOUT, 3)) {
+    // One try: a trigger cannot wait in a call, and the node tries again by itself.
+    try (KitHttp c = Integration.client(host, s, Integration.CHECK_TIMEOUT, 1)) {
       answer = Integration.post(c, KitRequest.post("/addresses").json(body).idempotent());
+      if (!answer.path("address").isObject()) {
+        throw new OddAnswer("the address", "JSON without address, or nothing", null);
+      }
     } catch (NodeError e) {
       stale(s);
       if (manageOff(e)) {
@@ -349,7 +372,7 @@ final class Addresses {
         + address
         + "' for this integration, and 'Manage its addresses' is switched off: ask a SOAR admin"
         + " to add the address for this integration in Settings › Modcron in SOAR, or to switch"
-        + " on Manage its addresses, then deploy the flow";
+        + " on Manage its addresses; this node asks again by itself, or at once after a reset";
   }
 
   /**
@@ -371,41 +394,40 @@ final class Addresses {
       try {
         had = find(list(host, s), address);
       } catch (NodeError e) {
-        return new Registered(
-            false,
+        return Registered.failed(
             "Reading SOAR's list of addresses failed: "
-                + Why.of(e).replace(s.key().strip(), "*****"));
+                + Why.of(e).replace(s.key().strip(), "*****"),
+            e);
       }
       if (had == null) {
-        return new Registered(false, askAdminWords(address));
+        return Registered.refused(askAdminWords(address));
       }
       if (!had.path("active").asBoolean(false)) {
-        return new Registered(
-            false,
+        return Registered.refused(
             "The address '"
                 + address
                 + "' is deactivated in SOAR, and 'Manage its addresses' is switched off, so it"
                 + " cannot be switched on from here: ask a SOAR admin to switch it on in Settings ›"
-                + " Modcron in SOAR, then deploy the flow");
+                + " Modcron in SOAR; this node asks again by itself, or at once after a reset");
       }
-      return new Registered(
-          true, "The address '" + address + "' is this integration's in SOAR (added by " + had.path("createdBy").asString("a SOAR admin") + ")");
+      return Registered.ok(
+          "The address '" + address + "' is this integration's in SOAR (added by " + had.path("createdBy").asString("a SOAR admin") + ")");
     }
     Boolean ours;
     try {
       ours = probe(host, s, address);
     } catch (NodeError e) {
-      return new Registered(
-          false,
+      return Registered.failed(
           "Asking SOAR about the address '"
               + address
               + "' failed: "
-              + Why.of(e).replace(s.key().strip(), "*****"));
+              + Why.of(e).replace(s.key().strip(), "*****"),
+          e);
     }
     if (!ours) {
-      return new Registered(false, askAdminWords(address));
+      return Registered.refused(askAdminWords(address));
     }
-    return new Registered(true, cannotSeeWords(address));
+    return Registered.ok(cannotSeeWords(address));
   }
 
   /** The log line when the address is the integration's but whether it is active cannot be seen. */
@@ -443,7 +465,7 @@ final class Addresses {
                     .query("types", EventStream.OUTBOUND)
                     .query("names", address)
                     .query("wait", "0"))) {
-      Integration.json(a);
+      OddAnswer.object(a, "its events", "events", true);
       ours = true;
     } catch (CallFailed f) {
       if (f.status() != 404) {
@@ -468,21 +490,20 @@ final class Addresses {
       String wanted,
       String done) {
     if (wanted == null || wanted.equals(now.path("description").asString(null))) {
-      return new Registered(true, done);
+      return Registered.ok(done);
     }
     ObjectNode body = Json.MAPPER.createObjectNode();
     body.put("description", wanted);
-    try (KitHttp c = Integration.client(host, s, Integration.CHECK_TIMEOUT, 3)) {
+    try (KitHttp c = Integration.client(host, s, Integration.CHECK_TIMEOUT, 1)) {
       Integration.post(
           c,
           KitRequest.patch("/addresses/" + Integration.segment(address)).json(body).idempotent());
       stale(s);
-      return new Registered(true, done + "; its description was updated");
+      return Registered.ok(done + "; its description was updated");
     } catch (NodeError e) {
       stale(s);
       // The address works; only its description is not the one in the node.
-      return new Registered(
-          true,
+      return Registered.ok(
           done
               + "; its description could not be updated: "
               + Why.of(e).replace(s.key().strip(), "*****"));
@@ -493,15 +514,15 @@ final class Addresses {
   private static Registered refused(NodeError e, String address) {
     if (e instanceof CallFailed f && (f.status() == 409 || f.status() == 400)) {
       String said = soarsWords(f);
-      return new Registered(
-          false,
+      return Registered.refused(
           "SOAR will not give this integration the address '"
               + address
               + "'"
               + (said.isEmpty() ? "" : " (" + said + ")")
               + ": choose another address. Names in SOAR are never reused.");
     }
-    return new Registered(false, "Registering the address '" + address + "' in SOAR failed: " + Why.of(e));
+    return Registered.failed(
+        "Registering the address '" + address + "' in SOAR failed: " + Why.of(e), e);
   }
 
   /** SOAR's own words in a refusal, or empty. */

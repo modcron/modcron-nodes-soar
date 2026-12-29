@@ -771,8 +771,8 @@ class SoarIntegrationBotInRecordedTest {
     SoarGroupInTest.await(() -> r.host().alarm != null, "the alarm");
     assertThat(r.host().alarm)
         .isEqualTo(
-            "SOAR has no address 'nobody-here' for this integration: deploy the flow to register"
-                + " it again.");
+            "SOAR has no address 'nobody-here' for this integration: this node asks for it again"
+                + " by itself. Reset the node to register it again.");
   }
 
   @Test
