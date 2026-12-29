@@ -58,6 +58,7 @@ class PollerMatrixTest {
       Case c,
       NodeReport during,
       boolean alarmDuring,
+      String pluginAlarmDuring,
       int emittedDuring,
       NodeReport after,
       boolean alarmAfter,
@@ -134,10 +135,16 @@ class PollerMatrixTest {
           h.disable();
         }
         boolean alarmDuring = false;
+        String pluginAlarmDuring = null;
         for (int i = 0; i < 7; i++) {
           h.advance(ADVANCE);
           settle(h);
           alarmDuring |= h.alarm() != null;
+          // At each poll: the engine's alarm at a crash would hide one the plugin raised before.
+          String raised = CrashAlarm.raisedByPlugin(h);
+          if (raised != null) {
+            pluginAlarmDuring = raised;
+          }
         }
         NodeReport during = h.report();
         int emittedDuring = h.received("out").size();
@@ -160,7 +167,15 @@ class PollerMatrixTest {
                 .map(t -> t.length() > 160 ? t.substring(0, 160) : t)
                 .toList();
         return new Outcome(
-            c, during, alarmDuring, emittedDuring, h.report(), h.alarm() != null, out, lines);
+            c,
+            during,
+            alarmDuring,
+            pluginAlarmDuring,
+            emittedDuring,
+            h.report(),
+            h.alarm() != null,
+            out,
+            lines);
       }
     }
   }
@@ -303,12 +318,12 @@ class PollerMatrixTest {
       }
       case STUCK -> {
         assertThat(d.crashes()).as(what).isEqualTo(1);
-        assertThat(o.alarmDuring()).as(what).isFalse();
+        assertThat(o.pluginAlarmDuring()).as(what).isNull();
         assertThat(a.status()).as(what).isEqualTo(NodeStatus.ENABLED);
         assertThat(o.emitted()).as(what).containsExactly("2");
       }
       case SIGN_IN -> {
-        assertThat(o.alarmDuring()).as(what).isTrue();
+        assertThat(o.pluginAlarmDuring()).as(what).isNotNull();
         assertThat(d.crashes()).as(what).isEqualTo(1);
         assertThat(o.emittedDuring()).as(what).isZero();
         assertThat(a.status()).as(what).isEqualTo(NodeStatus.ENABLED);
