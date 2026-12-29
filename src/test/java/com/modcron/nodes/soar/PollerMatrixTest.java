@@ -44,9 +44,7 @@ class PollerMatrixTest {
   enum Expect {
     /** Cannot reach SOAR: enabled, no crash, the alarm raised; on recovery it ends, item sent. */
     OUTAGE,
-    /** Stuck: fails (one crash) after 5 polls; when it clears, it recovers. */
-    STUCK,
-    /** Key or access refused: the alarm at once, fails after 5; recovers when it clears. */
+    /** Key refused: the alarm at once, five polls, then none until a reset. */
     SIGN_IN,
     /** Disabled: nothing happens; after enabling, the item is sent. */
     DISABLED
@@ -152,6 +150,13 @@ class PollerMatrixTest {
         if (c.disable()) {
           h.enable();
         }
+        if (c.expect() == Expect.SIGN_IN) {
+          h.advance(Duration.ofMinutes(15));
+          settle(h);
+          assertThat(h.received("out")).as("no sign-in by itself").isEmpty();
+          assertThat(h.alarm()).as("the alarm stands").isNotNull();
+          h.restart();
+        }
         for (int i = 0; i < 3; i++) {
           h.advance(Duration.ofMinutes(15));
           settle(h);
@@ -204,10 +209,10 @@ class PollerMatrixTest {
 
   static List<Case> cases() {
     List<Case> cases = new ArrayList<>();
-    cases.add(new Case("records -> 400", Expect.STUCK, status(400), false));
+    cases.add(new Case("records -> 400", Expect.OUTAGE, status(400), false));
     cases.add(new Case("records -> 401", Expect.SIGN_IN, status(401), false));
-    cases.add(new Case("records -> 403", Expect.SIGN_IN, status(403), false));
-    cases.add(new Case("records -> 404", Expect.STUCK, status(404), false));
+    cases.add(new Case("records -> 403", Expect.OUTAGE, status(403), false));
+    cases.add(new Case("records -> 404", Expect.OUTAGE, status(404), false));
     cases.add(new Case("records -> 429", Expect.OUTAGE, status(429), false));
     for (int code : new int[] {500, 502, 503, 504}) {
       cases.add(new Case("records -> " + code, Expect.OUTAGE, status(code), false));
@@ -216,9 +221,18 @@ class PollerMatrixTest {
     cases.add(
         new Case(
             "records -> 200 not JSON",
-            Expect.STUCK,
+            Expect.OUTAGE,
             s -> new Reply(200, "<html>".getBytes(), Map.of("Content-Type", "text/html")),
             false));
+    for (int code : new int[] {200, 204, 302}) {
+      cases.add(
+          new Case(
+              "records -> " + code + " empty",
+              Expect.OUTAGE,
+              s -> new Reply(code, new byte[0], Map.of()),
+              false));
+    }
+    cases.add(new Case("records -> no rows", Expect.OUTAGE, s -> Reply.ok("{\"ok\":true}"), false));
     cases.add(new Case("disabled while a record arrives", Expect.DISABLED, null, true));
     return cases;
   }
@@ -316,15 +330,10 @@ class PollerMatrixTest {
         assertThat(o.alarmAfter()).as(what).isFalse();
         assertThat(o.emitted()).as(what).containsExactly("2");
       }
-      case STUCK -> {
-        assertThat(d.crashes()).as(what).isEqualTo(1);
-        assertThat(o.pluginAlarmDuring()).as(what).isNull();
-        assertThat(a.status()).as(what).isEqualTo(NodeStatus.ENABLED);
-        assertThat(o.emitted()).as(what).containsExactly("2");
-      }
       case SIGN_IN -> {
         assertThat(o.pluginAlarmDuring()).as(what).isNotNull();
-        assertThat(d.crashes()).as(what).isEqualTo(1);
+        assertThat(d.status()).as(what).isEqualTo(NodeStatus.ENABLED);
+        assertThat(d.crashes()).as(what).isZero();
         assertThat(o.emittedDuring()).as(what).isZero();
         assertThat(a.status()).as(what).isEqualTo(NodeStatus.ENABLED);
         assertThat(o.alarmAfter()).as(what).isFalse();

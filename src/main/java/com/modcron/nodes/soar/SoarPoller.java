@@ -21,20 +21,9 @@ import tools.jackson.databind.JsonNode;
  * a disabled trigger is stopped and keeps its place; enabling starts a new poller, which polls from
  * it one interval after the enable (the engine gives a schedule started by an enable its next run
  * on its beat, never one at once); a server start or a deploy polls at once. A failure is one
- * of three kinds ({@link #trouble}):
- *
- * <ul>
- *   <li>SOAR cannot be reached (no connection, a timeout, 429, any 5xx): never stops. The node's
- *       alarm is raised at every failed try; it tries again with a back-off of up to {@link
- *       #MAX_OUTAGE_WAIT}, skipping the ticks in between; the outage's start and end are in the
- *       node log.
- *   <li>The key or access is refused (401, 403): the alarm is raised at once, polling goes on at
- *       the normal interval, and the trigger is failed after {@link #SAME_FAILURES_TO_FAIL} in a
- *       row.
- *   <li>Anything else (404 no such table, an answer that cannot be read): the trigger is failed
- *       after {@link #SAME_FAILURES_TO_FAIL} polls in a row that fail the same way (the same
- *       status).
- * </ul>
+ * of the kinds of {@link Trouble}: the node's alarm is raised at every failed try, and all but a
+ * refused key are tried again for ever with a back-off, skipping the ticks in between. A key
+ * refused {@link Trouble#REFUSALS_TO_STOP} times in a row stops the polling.
  *
  * <p>Every poll that works clears the alarm.
  */
@@ -58,12 +47,6 @@ final class SoarPoller {
   private Registration registration;
   private volatile boolean stopped;
 
-  /** After this many polls in a row that fail the same way, the trigger reports itself failed. */
-  static final int SAME_FAILURES_TO_FAIL = 5;
-
-  /** The longest wait between two polls while SOAR cannot be reached. */
-  static final Duration MAX_OUTAGE_WAIT = Duration.ofMinutes(15);
-
   /** How a SOAR trigger handles failed polls, for the node descriptions. */
   static final String FAILURES_HELP =
       " A poller polls at once when the server starts or the flow is deployed. Enabled again, it"
@@ -71,31 +54,23 @@ final class SoarPoller {
           + " has no"
           + " error output: a failed poll is written to the node log and tried again. While SOAR"
           + " cannot be reached (no connection, a timeout, throttling, any 5xx) it keeps trying,"
-          + " waiting longer each time but at most 15 minutes; meanwhile the node's alarm is"
-          + " raised, and the node log says when the outage began and when it ended. If SOAR"
-          + " refuses the key (401) or access (403: a wrong key, or no rights to the table), the"
-          + " alarm is raised at once and the trigger is reported as failed after five polls in a"
-          + " row. Other errors (404 no such table or REST not enabled, an answer that cannot be"
-          + " read) are tried again at the next poll, until the same error comes five polls in a"
-          + " row: then the trigger is reported as failed. Either way it then stops polling until"
-          + " it is reset or deployed. A poll that works clears the alarm. If the node's context is"
-          + " full and the saved place cannot be written, the alarm says so, the place stays where"
-          + " it was, the poll does not count towards the five, and the next poll tries again;"
-          + " nothing is sent twice."
+          + " waiting longer each time but at most 1 minute, or 15 minutes when SOAR, or a proxy"
+          + " in front of it, answers but not with the records (throttling, any 5xx, an empty"
+          + " answer, a web page); meanwhile the node's alarm is raised, and the node log says"
+          + " when the outage began and when it ended. An answer without the records is never"
+          + " taken for an empty view, so it sends no left and no entered. If a person must"
+          + " change something (403: no rights to the table; 404: no such table or REST not"
+          + " enabled), the alarm is raised at once and it keeps trying, at most 5 minutes apart,"
+          + " so it goes on by itself once that is done. Only a refused key (401) stops it: the"
+          + " alarm is raised at once, and after five refusals in a row it stops polling, as more"
+          + " tries with a refused key can do harm. The alarm stays; correct the key, then"
+          + " reset the node, trigger it by hand, or change and deploy its flow. A poll that works clears the"
+          + " alarm. If the node's context is full and the saved place cannot be written, the"
+          + " alarm says so, the place stays where it was, and the next poll tries again; nothing"
+          + " is sent twice."
           + " If the flow is backed up, the server makes the poll wait for room or refuses a"
-          + " message; a refusal is told: the alarm says so, the place stays where it was, the poll"
-          + " does not count towards the five, and the next poll tries again. Either way nothing"
-          + " is lost.";
-
-  /** What kind of failure a poll had. */
-  enum Trouble {
-    /** SOAR could not be reached, or asked us to slow down: wait and try again, for ever. */
-    UNREACHABLE,
-    /** SOAR refused the key or access: alarm at once, fail after five in a row. */
-    SIGN_IN,
-    /** Anything else: fail the trigger when it repeats. */
-    STUCK
-  }
+          + " message; a refusal is told: the alarm says so, the place stays where it was, and the"
+          + " next poll tries again. Either way nothing is lost.";
 
   private static final java.time.format.DateTimeFormatter HOUR_MINUTE =
       java.time.format.DateTimeFormatter.ofPattern("HH:mm 'UTC'")
@@ -116,10 +91,11 @@ final class SoarPoller {
   private java.time.Instant notBefore;
   private Duration every = Duration.ofSeconds(60);
 
-  // Kept in memory; read and written under the lock. A poll only saves its place when it
-  // succeeds, so every failure in a row is a failure at the same saved place.
-  private String lastFailure;
-  private int sameFailures;
+  /** The kind of the last failed poll (null: it worked). */
+  private Trouble last;
+
+  /** SOAR refused the key too often: no poll until a reset, a deploy, or a poll by hand works. */
+  private boolean gaveUp;
 
   SoarPoller(TriggerHost<?> host, String service, Integer intervalSeconds, Round round) {
     this.host = host;
@@ -239,7 +215,7 @@ final class SoarPoller {
     }
     java.time.Instant began = host.now();
     try {
-      if (notBefore != null && began.isBefore(notBefore)) {
+      if (gaveUp || (notBefore != null && began.isBefore(notBefore))) {
         return;
       }
       polling = Thread.currentThread();
@@ -277,7 +253,7 @@ final class SoarPoller {
   /**
    * The server refused a message: the flow is backed up or the memory short ({@link Overloaded}).
    * Like a full context: the alarm names it, the place stays where it was, nothing is counted
-   * towards the stuck rule, and the next poll tries again; the next poll that works clears the
+   * as a failure, and the next poll tries again; the next poll that works clears the
    * alarm (an alarm the round raised earlier in this poll gives way to it).
    */
   private void busy(Overloaded e) {
@@ -296,7 +272,7 @@ final class SoarPoller {
   /**
    * The saved place (or the note of what was sent) could not be written: the node's context is full
    *. Like unreachable storage: the alarm names it, the poll ends with the place where it
-   * was, nothing is counted towards the stuck rule, and the next poll tries again; the first poll
+   * was, nothing is counted as a failure, and the next poll tries again; the first poll
    * that works clears the alarm.
    */
   private static String contextFullText(ContextFull e) {
@@ -328,25 +304,6 @@ final class SoarPoller {
     }
   }
 
-  /** What kind of failure this is; see {@link Trouble}. */
-  static Trouble trouble(Exception e) {
-    if (e instanceof SoarException s) {
-      return switch (s.status()) {
-        case 401, 403 -> Trouble.SIGN_IN;
-        default -> s.status() == 429 || s.status() >= 500 ? Trouble.UNREACHABLE : Trouble.STUCK;
-      };
-    }
-    // A call that could not be made or lost its answer is kept as the cause of the error the
-    // client throws: the kind of failure is read from that, not from how its words begin.
-    for (Throwable t = e; t != null; t = t.getCause()) {
-      if (t instanceof SoarClient.Unsent || t instanceof SoarClient.Lost) {
-        return Trouble.UNREACHABLE;
-      }
-      if (t.getCause() == t) break;
-    }
-    return Trouble.STUCK;
-  }
-
   /** SOAR answered: an outage, if there was one, is over. */
   private void reached() {
     if (outageSince != null) {
@@ -368,8 +325,8 @@ final class SoarPoller {
   private void succeeded() {
     reached();
     notBefore = null;
-    lastFailure = null;
-    sameFailures = 0;
+    last = null;
+    gaveUp = false;
     signInTries = 0;
     if (keepAlarm) {
       keepAlarm = false; // raised by this poll: it stays until a poll that does not raise it
@@ -391,95 +348,80 @@ final class SoarPoller {
 
   private void failed(String what, Exception cause, java.time.Instant began) {
     keepAlarm = false;
-    Trouble trouble = trouble(cause);
-    if (trouble != Trouble.UNREACHABLE) {
-      reached(); // it answered, if with an error: the outage is over
+    Trouble kind = Trouble.of(cause);
+    if (kind != last) {
+      outageText = null; // another trouble: its own words, the alarm standing meanwhile
     }
-    if (trouble != Trouble.SIGN_IN) {
+    last = kind;
+    if (kind == Trouble.SIGN_IN) {
+      signIn(what, cause);
+    } else {
       signInTries = 0;
-    }
-    switch (trouble) {
-      case SIGN_IN -> signIn(what, cause);
-      case UNREACHABLE -> unreachable(what, cause, began);
-      case STUCK -> failedAgain(what, cause);
+      tryAgainLater(what, cause, began, kind);
     }
   }
 
   /**
-   * SOAR refused the key (401) or access (403): the alarm is raised at once and polling goes on at
-   * the normal interval; after {@link #SAME_FAILURES_TO_FAIL} in a row the trigger is failed.
+   * SOAR refused the key (401): the alarm is raised at once and polling goes on at the normal
+   * interval; after {@link Trouble#REFUSALS_TO_STOP} in a row it stops, with the alarm standing.
+   * The trigger is not reported as failed: the server would start it again, and with it the
+   * sign-ins.
    */
   private void signIn(String what, Exception cause) {
     signInTries++;
-    // A 403 has two causes SOAR does not tell apart; a 401 is a key SOAR does not know.
-    boolean forbidden = cause instanceof SoarException s && s.status() == 403;
-    String alarm =
-        forbidden
-            ? "SOAR refused access ("
-                + what
-                + "): the key of the service '"
-                + service
-                + "' may be wrong, or it has no rights to this table"
-            : "The service '"
-                + service
-                + "' may need signing in again (SOAR refused the key): "
-                + what;
-    host.alarm(alarm);
     notBefore = null;
-    if (signInTries < SAME_FAILURES_TO_FAIL) {
+    if (signInTries < Trouble.REFUSALS_TO_STOP) {
+      String alarm =
+          "The service '" + service + "' may need signing in again (SOAR refused the key): " + what;
+      host.alarm(alarm);
       host.log()
           .warn(
               alarm
                   + " ("
                   + signInTries
                   + " of "
-                  + SAME_FAILURES_TO_FAIL
-                  + " before the trigger fails)");
+                  + Trouble.REFUSALS_TO_STOP
+                  + " before polling stops)");
       return;
     }
+    gaveUp = true;
+    // What brings it back is among the first 200 characters, all that Modcron shows of an alarm.
     String text =
-        forbidden
-            ? alarm + ". Polling has stopped; fix it, then reset or deploy the node"
-            : "The service '"
-                + service
-                + "' needs signing in again (SOAR refused the key): "
-                + what
-                + ". Polling has stopped; fix the key, then reset or deploy the node";
+        "SOAR refused the table key "
+            + Trouble.REFUSALS_TO_STOP
+            + " times in a row, so this node has stopped polling. Correct the key, then reset the node,"
+            + " trigger it by hand, or change and deploy its flow.";
+    host.alarm(text);
     host.log().error(text, cause);
-    stop();
-    host.fail(new IllegalStateException(text, cause));
   }
 
   /**
-   * SOAR cannot be reached: never stops. Tries again after 2, 4, 8 ... seconds, at most {@link
-   * #MAX_OUTAGE_WAIT}, skipping the ticks in between; a warn line per try, one error line when the
-   * outage begins. It does not count towards {@link #SAME_FAILURES_TO_FAIL}.
+   * Any other failure: never stops. Tries again after 2, 4, 8 ... seconds, at most the kind's
+   * longest wait, skipping the ticks in between; a warn line per try, one error line when it
+   * begins.
    */
-  private void unreachable(String what, Exception cause, java.time.Instant began) {
+  private void tryAgainLater(
+      String what, Exception cause, java.time.Instant began, Trouble kind) {
     outageTries++;
     if (outageSince == null) {
       outageSince = began;
-      outageText =
-          host.node().name()
-              + " has not reached SOAR since "
-              + HOUR_MINUTE.format(began)
-              + " ("
-              + what
-              + "); still retrying";
+    }
+    if (outageText == null) {
+      outageText = words(what, outageSince, kind, cause);
       outageStarted(outageText, cause);
     } else {
       // Again at every try: an alarm ended meanwhile (the trigger was disabled and enabled)
       // comes back. Raising the same text again writes no event.
       host.alarm(outageText);
     }
-    long seconds = 1L << Math.min(outageTries, 20);
     Duration wait =
-        seconds >= MAX_OUTAGE_WAIT.toSeconds() ? MAX_OUTAGE_WAIT : Duration.ofSeconds(seconds);
+        kind.wait(outageTries, cause instanceof NodeError e ? Trouble.retryAfter(e) : null);
     // Ticks come every interval: a longer wait skips them until about its end.
     notBefore = wait.compareTo(every) > 0 ? began.plus(wait).minus(every.dividedBy(2)) : null;
     host.log()
         .warn(
-            "Could not reach SOAR (try "
+            (kind == Trouble.UNREACHABLE ? "Could not reach SOAR" : "Could not read the table")
+                + " (try "
                 + outageTries
                 + ", next in about "
                 + Math.max(wait.toSeconds(), every.toSeconds())
@@ -487,42 +429,30 @@ final class SoarPoller {
                 + what);
   }
 
-  /**
-   * A poll that failed in a way that may pass: tried again, until it keeps failing the same way. A
-   * poll only saves its place when it succeeds, so every failure in a row is at the same place.
-   */
-  private void failedAgain(String what, Exception cause) {
-    String key = errorKey(cause);
-    sameFailures = key.equals(lastFailure) ? sameFailures + 1 : 1;
-    lastFailure = key;
-    if (sameFailures >= SAME_FAILURES_TO_FAIL) {
-      host.log()
-          .error(what + ". Failed " + sameFailures + " times in a row; polling stops.", cause);
-      stop();
-      host.fail(
-          new IllegalStateException(
-              "Polling stopped after "
-                  + sameFailures
-                  + " failures in a row at the same place: "
-                  + what,
-              cause));
-    } else {
-      host.log().warn(what + ". Trying again at the next poll.");
+  /** The alarm's words for a failure that is tried again. */
+  private String words(String what, java.time.Instant began, Trouble kind, Exception cause) {
+    if (cause instanceof OddAnswer) {
+      return what + "; still trying";
     }
-  }
-
-  /**
-   * What makes two failures "the same error": SOAR's status (its answers have no error code, and
-   * the message may carry a request id); for other errors their kind and the text before the first
-   * colon.
-   */
-  static String errorKey(Exception e) {
-    if (e instanceof SoarException s) {
-      return "soar " + s.status();
+    if (cause instanceof SoarException s && s.status() < 400) {
+      return new OddAnswer("the table's records", "HTTP " + s.status(), null).getMessage()
+          + "; still trying";
     }
-    String m = e.getMessage() == null ? "" : e.getMessage();
-    int colon = m.indexOf(':');
-    return e.getClass().getName() + ": " + (colon < 0 ? m : m.substring(0, colon));
+    if (kind == Trouble.OPERATOR) {
+      return cause instanceof SoarException s && s.status() == 403
+          ? "SOAR refused access ("
+              + what
+              + "): the key of the service '"
+              + service
+              + "' may be wrong, or it has no rights to this table; still trying"
+          : what + "; still trying";
+    }
+    return host.node().name()
+        + " has not reached SOAR since "
+        + HOUR_MINUTE.format(began)
+        + " ("
+        + what
+        + "); still trying";
   }
 
   /**

@@ -168,12 +168,12 @@ class SoarDatatableInTest extends SoarTestBase {
   }
 
   @Test
-  void aBadKeyFailsTheTriggerAnOutageIsRetried() throws Exception {
+  void aRefusedKeyStopsThePollingAnOutageIsRetried() throws Exception {
     soar.on("GET", ROWS, Reply.error(503, "down"));
     var h = started(new SoarDatatableIn(), "all", "from-now");
     tick(h);
     assertThat(h.failures).isEmpty();
-    assertThat(h.logLines).anyMatch(l -> l.startsWith("warn: Could not reach SOAR"));
+    assertThat(h.logLines).anyMatch(l -> l.startsWith("warn: Could not read the table"));
 
     var other = new FakeSoar();
     try {
@@ -182,51 +182,90 @@ class SoarDatatableInTest extends SoarTestBase {
       h2.services.put("soar", new SoarService(other.base()));
       new SoarDatatableIn().start(h2);
       tick(h2);
-      assertThat(h2.failures).isEmpty(); // the alarm at once, the failure after five
-      assertThat(h2.alarm).contains("SOAR answered 401: bad key");
-      for (int i = 1; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+      assertThat(h2.alarm).contains("SOAR answered 401: bad key").doesNotContain("stopped");
+      for (int i = 1; i < Trouble.REFUSALS_TO_STOP; i++) {
         tick(h2);
       }
-      assertThat(h2.failures).hasSize(1);
-      assertThat(h2.failures.getFirst()).hasMessageContaining("SOAR answered 401: bad key");
-      assertThat(h2.registrationClosed).isTrue();
+      assertThat(h2.alarm).contains("has stopped polling");
+      assertThat(h2.failures).isEmpty(); // a failed trigger is started again, and signs in again
     } finally {
       other.close();
     }
   }
 
+  /** A missing table once stopped the trigger after five polls: it could not come back by itself. */
   @Test
-  void fiveFailuresInARowWithTheSameErrorFailTheTriggerAndASuccessResetsTheCount()
-      throws Exception {
+  void aMissingTableIsAskedForUntilItIsThereAgain() throws Exception {
     serve();
     rows("[" + row(1, "a", 1) + "]");
     var h = started(new SoarDatatableIn(), "all", "from-now");
-    failure = Reply.error(404, "down");
-    for (int i = 0; i < 4; i++) {
+    tick(h);
+    failure = Reply.error(404, "no such table");
+    for (int i = 0; i < 20; i++) {
       tick(h);
+      assertThat(h.alarm).isEqualTo("SOAR answered 404: no such table; still trying");
+      h.advance(java.time.Duration.ofMinutes(5)); // the longest wait: each tick polls
     }
+    assertThat(count(h, "warn: Could not read the table")).isEqualTo(20);
     assertThat(h.failures).isEmpty();
     failure = null;
-    tick(h); // a success: the count starts again
-    failure = Reply.error(404, "down");
-    for (int i = 0; i < 4; i++) {
-      tick(h);
-    }
-    assertThat(h.failures).isEmpty();
-    failure = Reply.error(409, "other"); // a different status does not add to the count
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
     tick(h);
-    assertThat(h.failures).isEmpty();
-    failure = Reply.error(404, "down");
-    for (int i = 0; i < 4; i++) {
+    assertThat(h.alarm).isNull();
+    assertThat(events(h)).containsExactly("entered:2");
+  }
+
+  /**
+   * An answer without the records (from a proxy, while SOAR is away) was once read as an empty
+   * view: every record left, and entered again after.
+   */
+  @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+  @org.junit.jupiter.params.provider.CsvSource(
+      delimiter = '|',
+      value = {
+        "empty 200|200|''",
+        "204|204|''",
+        "302 with no body|302|''",
+        "JSON without rows|200|{\"ok\":true}",
+        "rows that is no list|200|{\"rows\":{},\"total\":0}",
+        "a web page|200|<html>sign in</html>"
+      })
+  void anAnswerWithoutTheRecordsIsNoEmptyView(String shape, int status, String body)
+      throws Exception {
+    serve();
+    rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    failure = new Reply(status, body.getBytes(), java.util.Map.of());
+    for (int i = 0; i < 8; i++) {
       tick(h);
+      assertThat(h.alarm).as("the alarm stands").contains("still");
+      h.advance(java.time.Duration.ofMinutes(15));
     }
+    assertThat(events(h)).isEmpty();
+    failure = null;
+    tick(h);
+    assertThat(events(h)).as("the last view was kept").isEmpty();
+    assertThat(h.alarm).isNull();
     assertThat(h.failures).isEmpty();
-    tick(h); // the fifth in a row
-    assertThat(h.failures).hasSize(1);
-    assertThat(h.failures.getFirst())
-        .hasMessageContaining("5 failures in a row")
-        .hasMessageContaining("SOAR answered 404: down");
-    assertThat(h.registrationClosed).isTrue();
+    rows("[" + row(2, "b", 1) + "]");
+    tick(h);
+    assertThat(events(h)).as("a real change still shows").containsExactly("left:1");
+  }
+
+  @Test
+  void aServerThatCannotBeReachedIsTriedAtLeastOnceAMinute() throws Exception {
+    serve();
+    rows("[]");
+    var h = started(new SoarDatatableIn(), "all", "from-now");
+    tick(h);
+    soar.down();
+    for (int i = 0; i < 12; i++) {
+      tick(h);
+      h.advance(java.time.Duration.ofMinutes(1));
+    }
+    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(12);
+    assertThat(h.logLines.getLast()).contains("next in about 60 s");
   }
 
   /**
@@ -677,7 +716,7 @@ class SoarDatatableInTest extends SoarTestBase {
         .singleElement()
         .asString()
         .startsWith("error: Test node has not reached SOAR since 01:02 UTC (")
-        .endsWith("; still retrying");
+        .endsWith("; still trying");
     // The node's alarm is raised at every try, always with the same text, and stays up.
     assertThat(h.alarms).hasSize(10);
     assertThat(h.alarms.stream().distinct())
@@ -710,86 +749,78 @@ class SoarDatatableInTest extends SoarTestBase {
       tick(h);
       h.advance(java.time.Duration.ofMinutes(15));
     }
-    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(12);
+    assertThat(count(h, "warn: Could not read the table")).isEqualTo(12);
     assertThat(h.logLines.getLast()).contains("next in about 900 s", "503");
     tick(h); // a try now; the next one 15 minutes less half the 30 s interval later
     h.advance(java.time.Duration.ofMinutes(14));
     tick(h);
-    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(13);
+    assertThat(count(h, "warn: Could not read the table")).isEqualTo(13);
     h.advance(java.time.Duration.ofSeconds(45));
     tick(h);
-    assertThat(count(h, "warn: Could not reach SOAR")).isEqualTo(14);
+    assertThat(count(h, "warn: Could not read the table")).isEqualTo(14);
     assertThat(h.failures).isEmpty();
   }
 
-  /**
-   * The rule: a refused key never fails the trigger on the first answer; the alarm is raised
-   * at once, polling goes on at the normal interval, and it fails after five in a row.
-   */
+  /** More tries with a refused key can do harm: after five there is not one more by itself. */
   @Test
-  void aRefusedKeyRaisesTheAlarmAtOnceAndFailsTheTriggerAfterFive() throws Exception {
+  void aRefusedKeyIsTriedFiveTimesThenNeverAgainUntilAPollByHandWorks() throws Exception {
     serve();
     rows("[]");
-    var h = started(new SoarDatatableIn(), "all", "from-now");
+    var node = new SoarDatatableIn();
+    var h = started(node, "all", "from-now");
     tick(h);
+    int before = soar.requests("GET", ROWS).size();
     failure = Reply.error(401, "bad key");
     tick(h);
-    assertThat(h.failures).isEmpty();
     assertThat(h.alarm)
         .isEqualTo(
             "The service 'soar' may need signing in again (SOAR refused the key): SOAR answered"
                 + " 401: bad key");
-    for (int i = 2; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+    for (int i = 0; i < 30; i++) {
       tick(h);
+      h.advance(java.time.Duration.ofMinutes(15));
     }
+    assertThat(soar.requests("GET", ROWS)).hasSize(before + 5);
+    assertThat(h.alarm)
+        .isEqualTo(
+            "SOAR refused the table key 5 times in a row, so this node has stopped polling. Correct"
+                + " the key, then reset the node, trigger it by hand, or change and deploy its flow.")
+        .hasSizeLessThan(200);
     assertThat(h.failures).isEmpty();
+    failure = null;
     tick(h);
-    assertThat(h.failures)
-        .singleElement()
-        .extracting(Throwable::getMessage)
-        .asString()
-        .startsWith(
-            "The service 'soar' needs signing in again (SOAR refused the key): SOAR answered"
-                + " 401: bad key");
-    assertThat(h.registrationClosed).isTrue();
+    assertThat(soar.requests("GET", ROWS)).as("not by itself").hasSize(before + 5);
+    node.trigger(h, null);
+    assertThat(h.alarm).isNull();
+    tick(h);
+    assertThat(soar.requests("GET", ROWS)).as("polling goes on").hasSize(before + 7);
   }
 
   @Test
-  void a403NamesBothCausesAndAGoodPollClearsTheAlarmAndTheCount() throws Exception {
+  void a403NamesBothCausesAndIsTriedForEver() throws Exception {
     serve();
     rows("[]");
     var h = started(new SoarDatatableIn(), "all", "from-now");
     tick(h);
     failure = Reply.error(403, "no access to this table");
-    for (int i = 1; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
+    for (int i = 0; i < 12; i++) {
       tick(h);
+      h.advance(java.time.Duration.ofMinutes(5));
     }
     assertThat(h.alarm)
         .isEqualTo(
             "SOAR refused access (SOAR answered 403: no access to this table): the key of the"
-                + " service 'soar' may be wrong, or it has no rights to this table");
+                + " service 'soar' may be wrong, or it has no rights to this table; still trying");
+    assertThat(count(h, "warn: Could not read the table")).isEqualTo(12);
+    assertThat(h.failures).isEmpty();
     failure = null;
     tick(h);
     assertThat(h.alarm).isNull();
-    failure = Reply.error(403, "no access to this table");
-    for (int i = 1; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
-      tick(h);
-    }
-    assertThat(h.failures).isEmpty(); // the count started again
-    tick(h);
-    assertThat(h.failures)
-        .singleElement()
-        .extracting(Throwable::getMessage)
-        .asString()
-        .startsWith(
-            "SOAR refused access (SOAR answered 403: no access to this table): the key of the"
-                + " service 'soar' may be wrong, or it has no rights to this table. Polling has"
-                + " stopped");
   }
 
-  /** A 500 is an outage too: alarm, never a failure; the same status with another text counts. */
+  /** From one trouble to another the alarm stands, in the words of the one that is there now. */
   @Test
-  void a500IsAnOutageAndTheSameStatusWithAnotherTextIsTheSameError() throws Exception {
+  void whenOneTroubleFollowsAnotherTheAlarmStandsAndNamesTheOneThereNow() throws Exception {
     serve();
     rows("[]");
     var h = started(new SoarDatatableIn(), "all", "from-now");
@@ -801,11 +832,12 @@ class SoarDatatableInTest extends SoarTestBase {
     }
     assertThat(h.failures).isEmpty();
     assertThat(h.alarm).contains("has not reached SOAR");
-    for (int i = 0; i < SoarPoller.SAME_FAILURES_TO_FAIL; i++) {
-      failure = Reply.error(404, "No such table (request " + i + ")");
-      tick(h);
-    }
-    assertThat(h.failures).hasSize(1);
+    int cleared = h.alarmsCleared.get();
+    failure = Reply.error(404, "No such table");
+    tick(h);
+    assertThat(h.alarm).isEqualTo("SOAR answered 404: No such table; still trying");
+    assertThat(h.alarmsCleared.get()).as("never cleared in between").isEqualTo(cleared);
+    assertThat(h.failures).isEmpty();
   }
 
   @Test

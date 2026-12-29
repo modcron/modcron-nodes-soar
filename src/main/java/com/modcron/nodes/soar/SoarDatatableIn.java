@@ -192,8 +192,13 @@ public class SoarDatatableIn
                     "limit", String.valueOf(PAGE), "offset", String.valueOf(offset), "sort", "#"),
                 null,
                 key);
+        String lacks = OddAnswer.missing(page, "rows", false);
+        if (lacks != null) {
+          // Never read as an empty view: every record would seem to leave, and enter again after.
+          throw new OddAnswer("the table's records", page.isEmpty() ? "nothing" : lacks, null);
+        }
         JsonNode list = page.path("rows");
-        if (!list.isArray() || list.isEmpty()) {
+        if (list.isEmpty()) {
           break;
         }
         pages++;
