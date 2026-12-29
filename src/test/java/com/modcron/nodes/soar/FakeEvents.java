@@ -63,6 +63,12 @@ final class FakeEvents implements AutoCloseable {
   /** When set, polls that ask for an answer at once ({@code wait=0}) get this status. */
   volatile int atOnceStatus;
 
+  /** When set, the next poll with a place finds it older than SOAR keeps. */
+  volatile boolean nextConflict;
+
+  /** The next polls get these statuses, one each, before SOAR answers again. */
+  final java.util.Queue<Integer> nextStatuses = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
   /** How many calls got an answer of {@link #instead}. */
   final AtomicInteger insteadGiven = new AtomicInteger();
 
@@ -469,6 +475,11 @@ final class FakeEvents implements AutoCloseable {
         send(ex, 429, "{\"ok\":false,\"error\":\"too many open event polls\",\"limit\":16}");
         return;
       }
+      Integer next = nextStatuses.poll();
+      if (next != null) {
+        send(ex, next, "{\"ok\":false}");
+        return;
+      }
       if (atOnceStatus != 0 && "0".equals(q.get("wait"))) {
         send(ex, atOnceStatus, "{\"ok\":false}");
         return;
@@ -540,6 +551,12 @@ final class FakeEvents implements AutoCloseable {
       long deadline = System.nanoTime() + wait * 1_000_000_000L;
       lock.lock();
       try {
+        if (nextConflict) {
+          nextConflict = false;
+          oldest = current; // SOAR forgot everything up to now
+          events.clear();
+          after = -1;
+        }
         if (after < oldest || after > current) {
           send(
               ex,

@@ -2,6 +2,7 @@ package com.modcron.nodes.soar;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.kit.CallFailed;
 import com.modcron.node.NodeError;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,8 @@ class SoarPollerTroubleTest {
     assertThat(Trouble.of(new SoarException(302, "moved"))).isEqualTo(Trouble.NOT_NOW);
     assertThat(Trouble.of(new SoarException(408, "late"))).isEqualTo(Trouble.NOT_NOW);
     assertThat(Trouble.of(new SoarException(409, "busy"))).isEqualTo(Trouble.NOT_NOW);
+    assertThat(Trouble.of(new SoarException(423, "locked"))).isEqualTo(Trouble.NOT_NOW);
+    assertThat(Trouble.of(new SoarException(425, "too early"))).isEqualTo(Trouble.NOT_NOW);
     assertThat(Trouble.of(new SoarException(404, "no table"))).isEqualTo(Trouble.OPERATOR);
     assertThat(Trouble.of(new SoarException(400, "bad"))).isEqualTo(Trouble.OPERATOR);
   }
@@ -53,5 +56,21 @@ class SoarPollerTroubleTest {
     assertThat(Trouble.NOT_NOW.wait(1, java.time.Duration.ofSeconds(40))).hasSeconds(40);
     assertThat(Trouble.NOT_NOW.wait(5, java.time.Duration.ofSeconds(1))).hasSeconds(32);
     assertThat(Trouble.NOT_NOW.wait(1, java.time.Duration.ofHours(9))).hasSeconds(900);
+  }
+
+  @Test
+  void aFailedCallOfTheEventNodesIsReadByItsKind() {
+    assertThat(kindOf(CallFailed.Kind.UNREACHABLE)).isEqualTo(Trouble.UNREACHABLE);
+    assertThat(kindOf(CallFailed.Kind.NO_ANSWER)).isEqualTo(Trouble.UNREACHABLE);
+    assertThat(kindOf(CallFailed.Kind.CERTIFICATE)).isEqualTo(Trouble.UNREACHABLE);
+    assertThat(kindOf(CallFailed.Kind.NOT_JSON)).isEqualTo(Trouble.NOT_NOW);
+    assertThat(kindOf(CallFailed.Kind.THROTTLED)).isEqualTo(Trouble.NOT_NOW);
+    assertThat(kindOf(CallFailed.Kind.UNAVAILABLE)).isEqualTo(Trouble.NOT_NOW);
+    assertThat(kindOf(CallFailed.Kind.TOO_LARGE)).isEqualTo(Trouble.OPERATOR);
+    assertThat(kindOf(CallFailed.Kind.NOT_ON_SERVICE)).isEqualTo(Trouble.OPERATOR);
+  }
+
+  private static Trouble kindOf(CallFailed.Kind kind) {
+    return Trouble.of(CallFailed.sentButUnread(kind, "The request", "a reason", 200, null));
   }
 }

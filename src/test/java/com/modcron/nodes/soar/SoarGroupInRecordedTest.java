@@ -361,6 +361,38 @@ class SoarGroupInRecordedTest {
         .endsWith("Reset the node, or change and deploy its flow, to clear this alarm.");
   }
 
+  /**
+   * SOAR's cursors are its own: with ones that are text the node cannot tell where it is behind, so
+   * it does not guess and says that messages may be missing.
+   */
+  @Test
+  void withCursorsThatHaveNoOrderAGroupThatWasLeftOutIsToldAsPossiblyMissed() {
+    EventStream.unknownWaitFirst = Duration.ofMillis(600);
+    try {
+      soar.when = q -> "g-1,g-9".equals(q.get("groups"));
+      soar.then("raw:404:{\"ok\":false,\"error\":\"no group 'g-9'\",\"unknown\":[\"g-9\"]}");
+      var h = host(List.of("g-1", "g-9"), false, false);
+      SoarGroupInTest.keptIds(h, "{\"g-1\":\"g-1\",\"g-9\":\"g-9\"}");
+      h.context(Context.Level.NODE)
+          .set(
+              SoarGroupIn.PLACE_KEY,
+              EventReader.place(
+                  Integration.base(soar.base()),
+                  new EventStream.Position(Json.MAPPER.valueToTree("text-a"), null)));
+      var r = start(h);
+      awaitScript();
+      SoarGroupInTest.await(
+          () ->
+              r.host().logLines.stream().anyMatch(l -> l.contains("may have been missed in")),
+          "it is told");
+      assertThat(r.host().alarms).anyMatch(a -> a.startsWith("Messages between"));
+      assertThat(r.host().emitted).isEmpty();
+      assertThat(r.host().context(Context.Level.NODE).get(EventReader.BEHIND_KEY)).isNull();
+    } finally {
+      EventStream.unknownWaitFirst = Duration.ofSeconds(55);
+    }
+  }
+
   @Test
   void aPlaceAboveSoarsCurrentOneGoesOnFromThereAndSaysSoarWentBack() {
     soar.then("events-409-cursor-above-current");

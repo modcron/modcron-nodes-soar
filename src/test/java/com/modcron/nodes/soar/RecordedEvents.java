@@ -154,6 +154,9 @@ final class RecordedEvents implements AutoCloseable {
           // Made up: nothing new, held a moment, then empty with the same cursor.
           Thread.sleep(holdMillis);
           String cursor = q.getOrDefault("after", "0");
+          if (!cursor.matches("\\d+")) {
+            cursor = '"' + cursor + '"'; // a cursor that is text, as SOAR may choose to send
+          }
           send(ex, 200, "{\"ok\":true,\"cursor\":" + cursor + ",\"events\":[]}", Map.of());
         }
         default -> {
