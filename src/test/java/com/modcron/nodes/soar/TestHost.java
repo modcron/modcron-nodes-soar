@@ -163,7 +163,7 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   }
 
   final Map<String, String> variables = new LinkedHashMap<>();
-  final Map<String, Record> services = new LinkedHashMap<>();
+  final Map<String, Record> services = java.util.Collections.synchronizedMap(new LinkedHashMap<>());
 
   @SuppressWarnings("unchecked")
   public <S extends Record> S service(String name, Class<S> type) throws NodeError {

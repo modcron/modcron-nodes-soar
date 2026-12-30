@@ -79,8 +79,8 @@ abstract class EventReader implements EventStream.Member {
           + " the answer asks (a 429 just after a restart is first tried again quietly for a"
           + " minute). It keeps its place meanwhile and goes on from there, so nothing is missed."
           + " What a person must change (the capability switched off, named; a SOAR that is too"
-          + " old) raises the alarm, and the node keeps asking and goes on by itself once it is"
-          + " changed. Only a refused key (401) stops it: after five refusals in a row it stops"
+          + " old; a service that is missing or has no address or key) raises the alarm, and the"
+          + " node keeps asking and goes on by itself once it is changed. Only a refused key (401) stops it: after five refusals in a row it stops"
           + " polling, as more tries with a refused key can do harm. Correct the key in the"
           + " service, then reset the node, or change and deploy its flow.";
 
@@ -178,7 +178,7 @@ abstract class EventReader implements EventStream.Member {
   private final CountDownLatch stopping = new CountDownLatch(1);
   private final BlockingQueue<EventStream.Page> queue = new ArrayBlockingQueue<>(QUEUE);
   private volatile boolean stopped;
-  private Thread worker;
+  private volatile Thread worker;
   protected SoarIntegrationService service;
   protected String soar;
   private EventStream stream;
@@ -383,10 +383,45 @@ abstract class EventReader implements EventStream.Member {
     try {
       service = Integration.service(host, serviceName());
     } catch (NodeError e) {
-      host.log().warn(Why.of(e));
-      host.alarm(e.getMessage());
+      failed(e.getMessage(), Trouble.OPERATOR, null);
+      if (!Support.blank(serviceName())) {
+        // A person must add the service or fill it in; the node looks again now and then, so
+        // it starts once that is done, without a reset. None chosen: only a changed deploy can.
+        worker = Thread.ofVirtual().name("soar-events-" + type()).start(this::awaitService);
+      }
       return;
     }
+    begin();
+  }
+
+  /** Looks the service up again after each wait until it is usable, then starts the node. */
+  private void awaitService() {
+    try {
+      while (true) {
+        pause(startWait);
+        try {
+          service = Integration.service(host, serviceName());
+          break;
+        } catch (NodeError e) {
+          failed(e.getMessage(), Trouble.OPERATOR, null);
+        }
+      }
+    } catch (InterruptedException stopping) {
+      return;
+    } catch (TriggerDisabled replaced) {
+      return;
+    }
+    try {
+      if (!stopped) {
+        begin();
+      }
+    } catch (TriggerDisabled replaced) {
+      // a replaced instance: the new one starts by itself
+    }
+  }
+
+  /** The start once the service is usable: the saved place, then the reading on its own thread. */
+  private void begin() {
     soar = Integration.base(service.url());
     Context ctx = host.context(Context.Level.NODE);
     Read r = read(ctx.get(PLACE_KEY), soar);

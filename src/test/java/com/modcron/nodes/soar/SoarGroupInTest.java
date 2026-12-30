@@ -122,6 +122,35 @@ class SoarGroupInTest {
     }
   }
 
+  /**
+   * A service that is not there at start, and then has no integration key: the alarm says so each
+   * time, and the node looks again now and then, so it starts once the service is filled in,
+   * without a reset or a deploy.
+   */
+  @Test
+  void aNodeWhoseServiceIsMissingOrIncompleteAtStartStartsOnceItIsFilledInWithoutAReset() {
+    TestHost<SoarGroupIn.Config> h = new TestHost<>(config(List.of()));
+    Running r = start(h);
+    assertThat(h.alarm).isEqualTo("There is no service named soar");
+    h.services.put("soar", new SoarIntegrationService(soar.base(), " "));
+    await(() -> "The service soar has no integration key".equals(h.alarm), "the alarm on the key");
+    assertThat(place(r)).isNull();
+    h.services.put("soar", soar.service());
+    awaitPlace(r);
+    await(() -> h.alarm == null, "the alarm cleared");
+    soar.post("g-1", "anna", "once it is there");
+    await(() -> h.emitted.size() == 1, "the message");
+    assertThat(texts(r)).containsExactly("once it is there");
+  }
+
+  /** None chosen: only a changed deploy can choose one, so the node says so and waits for it. */
+  @Test
+  void aNodeWithNoServiceChosenSaysSo() {
+    TestHost<SoarGroupIn.Config> h = new TestHost<>(new SoarGroupIn.Config(" ", List.of(), false, false));
+    start(h);
+    assertThat(h.alarm).isEqualTo("No SOAR integration service is chosen");
+  }
+
   @Test
   void aNewNodeStartsFromNowAndSendsEachMessageInOrderWithTheFixedShape() {
     soar.post("g-1", "anna", "before the node");
