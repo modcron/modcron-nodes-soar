@@ -174,7 +174,7 @@ class EventStreamUnknownEntriesTest {
    */
   @Test
   void anErrorOnTheSharedPollThreadIsToldAndThePollsGoOn() {
-    var told = new CopyOnWriteArrayList<String>();
+    var troubles = new CopyOnWriteArrayList<String>();
     var fine = new java.util.concurrent.atomic.AtomicInteger();
     var once = new java.util.concurrent.atomic.AtomicBoolean(true);
     var h = new TestHost<SoarIntegrationDatatableIn.Config>(
@@ -192,14 +192,14 @@ class EventStreamUnknownEntriesTest {
 
           @Override
           public void trouble(String words) {
-            told.add(words);
+            troubles.add(words);
           }
         };
     members.add(m);
     stream = EventStream.join(soar.service(), m, true);
     SoarGroupInTest.await(() -> fine.get() >= 2, "two good polls after the error");
-    assertThat(told).hasSize(1);
-    assertThat(told.get(0)).startsWith("Reading SOAR's events failed: ");
+    assertThat(troubles).hasSize(1);
+    assertThat(troubles.get(0)).startsWith("Reading SOAR's events failed: ");
   }
 
   /**

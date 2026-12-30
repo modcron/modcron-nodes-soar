@@ -313,6 +313,6 @@ class SoarBotInTest {
                 "x-soar-signature", java.util.List.of(sig)),
             "application/json",
             null);
-    assertThat(SoarBotIn.signed(SECRET, request, ts)).isTrue();
+    assertThat(SoarBotIn.refusal(SECRET, request, ts)).isNull();
   }
 }
