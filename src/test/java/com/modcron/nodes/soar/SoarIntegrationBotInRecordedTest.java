@@ -880,7 +880,7 @@ class SoarIntegrationBotInRecordedTest {
     var h = host(config("ticket-intake"), 0);
     var reader = new SoarIntegrationBotIn().new Reader(h);
     reader.service = soar.service();
-    reader.left();
+    reader.stop();
     assertThat(reader.admit()).isFalse();
     assertThat(Addresses.used(soar.service())).isEmpty();
     assertThat(soar.addressCalls).isEmpty();

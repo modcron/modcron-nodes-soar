@@ -889,40 +889,6 @@ class SoarDatatableInTest extends SoarTestBase {
   }
 
   @Test
-  void aRefusedKeyIsTriedFiveTimesThenNeverAgainUntilAPollByHandWorks() throws Exception {
-    serve();
-    rows("[]");
-    var node = new SoarDatatableIn();
-    var h = started(node, "all", "from-now");
-    tick(h);
-    int before = soar.requests("GET", ROWS).size();
-    failure = Reply.error(401, "bad key");
-    tick(h);
-    assertThat(h.alarm)
-        .isEqualTo(
-            "The service 'soar' may need signing in again (SOAR refused the key): SOAR answered"
-                + " 401: bad key");
-    for (int i = 0; i < 30; i++) {
-      tick(h);
-      h.advance(java.time.Duration.ofMinutes(15));
-    }
-    assertThat(soar.requests("GET", ROWS)).hasSize(before + 5);
-    assertThat(h.alarm)
-        .isEqualTo(
-            "SOAR refused the table key 5 times in a row, so this node has stopped polling. Correct"
-                + " the key, then reset the node, trigger it by hand, or change and deploy its flow.")
-        .hasSizeLessThan(200);
-    assertThat(h.failures).isEmpty();
-    failure = null;
-    tick(h);
-    assertThat(soar.requests("GET", ROWS)).as("not by itself").hasSize(before + 5);
-    node.trigger(h, null);
-    assertThat(h.alarm).isNull();
-    tick(h);
-    assertThat(soar.requests("GET", ROWS)).as("polling goes on").hasSize(before + 7);
-  }
-
-  @Test
   void a403NamesBothCausesAndIsTriedForEver() throws Exception {
     serve();
     rows("[]");

@@ -242,7 +242,11 @@ class KeepsTryingTest {
     soar.post("g-2", "anna", "for two");
     one.services.put("soar", soar.service("mck_still-wrong"));
     two.services.put("soar", soar.service("mck_still-wrong"));
-    await(() -> soar.keysSent.stream().filter("mck_still-wrong"::equals).count() >= 7, "more tries");
+    // Refused at the start check, which all nodes of one key share for a moment.
+    await(() -> soar.keysSent.contains("mck_still-wrong"), "the new key is tried");
+    int tried = java.util.Collections.frequency(soar.keysSent, "mck_still-wrong");
+    Integration.Shared.forget();
+    await(() -> java.util.Collections.frequency(soar.keysSent, "mck_still-wrong") > tried, "again");
     one.services.put("soar", soar.service("mck_second-key"));
     two.services.put("soar", soar.service("mck_second-key"));
     await(() -> one.emitted.size() == 2 && two.emitted.size() == 1, "what came meanwhile");
