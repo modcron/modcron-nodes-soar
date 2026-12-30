@@ -339,7 +339,7 @@ class SoarDatatableInTest extends SoarTestBase {
     h.noRoom = "the inbox of Output out is closed for want of memory";
     assertThatThrownBy(() -> node.trigger(h, null))
         .isInstanceOf(com.modcron.node.NodeError.class)
-        .hasMessage("The server is busy: the inbox of Output out is closed for want of memory");
+        .hasMessage("The server has no room for this now: the inbox of Output out is closed for want of memory");
     assertThat(h.alarm).startsWith("The server is busy (the inbox of Output out");
     h.noRoom = null;
     node.trigger(h, null);

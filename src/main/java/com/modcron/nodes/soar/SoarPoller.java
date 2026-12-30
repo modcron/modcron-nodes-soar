@@ -201,7 +201,7 @@ final class SoarPoller {
       throw new NodeError(text, e);
     } catch (Overloaded e) {
       busy(e);
-      throw new NodeError("The server is busy: " + Why.of(e), e);
+      throw new NodeError("The server has no room for this now: " + Why.of(e), e);
     } catch (Stopped e) {
       throw new NodeError("The trigger was stopped while it polled", e);
     } finally {
