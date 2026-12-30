@@ -25,7 +25,9 @@ import tools.jackson.databind.node.ObjectNode;
  * refusal in words, as any other read. {@code list-big}: the bot list made just over {@link
  * #BIG_LIST_BYTES}, over the 2 MB a read's answer once was at most. {@code list-never}: an answer
  * that says it is {@link #NEVER_BYTES} long, more than the whole heap: it can never fit, and must
- * be refused in words.
+ * be refused in words. {@code file-unknown} and {@code list-unknown}: a file, and a JSON answer,
+ * of {@link #UNKNOWN_BYTES} sent without a Content-Length (chunked): each a result or a refusal
+ * in words, never an exit.
  *
  * <p>Arguments: {@code <list|file|file-over> <nodes, comma-separated> <must deliver: true|false>}. Prints
  * what arrived; exits 0 when every node ended in a result or a refusal in words, and (with must
@@ -41,6 +43,9 @@ public final class ReadsAtTheLimit {
 
   /** How large the list over 2 MB is made. */
   static final long BIG_LIST_BYTES = 3L * 1024 * 1024;
+
+  /** How large the answers sent without a length are: 150 MB. */
+  static final long UNKNOWN_BYTES = 150L << 20;
 
   /** What the answer that can never fit says its length is: 1 GiB. */
   static final long NEVER_BYTES = 1L << 30;
@@ -74,15 +79,17 @@ public final class ReadsAtTheLimit {
   public static void main(String[] args) throws Exception {
     boolean over = args[0].equals("file-over");
     boolean never = args[0].equals("list-never");
+    boolean unknown = args[0].endsWith("-unknown");
+    boolean padded = never || args[0].equals("list-unknown");
     boolean file = args[0].startsWith("file");
     List<String> nodes = List.of(args[1].split(","));
     boolean mustDeliver = Boolean.parseBoolean(args[2]);
     byte[] capabilities = Recorded.bytes("capabilities.json");
     // The file is written a chunk at a time, never held whole: the stand-in shares the heap.
     byte[] list =
-        file || never ? null : args[0].equals("list-big") ? list(BIG_LIST_BYTES) : bigList();
+        file || padded ? null : args[0].equals("list-big") ? list(BIG_LIST_BYTES) : bigList();
     long length =
-        never ? NEVER_BYTES : over ? OVER_BYTES : file ? (long) FILE_MIB << 20 : list.length;
+        never ? NEVER_BYTES : unknown ? UNKNOWN_BYTES : over ? OVER_BYTES : file ? (long) FILE_MIB << 20 : list.length;
     System.out.println(
         "Heap: " + (Runtime.getRuntime().maxMemory() >> 20) + " MB; " + nodes.size() + " x "
             + length + " bytes (" + args[0] + ")");
@@ -108,22 +115,28 @@ public final class ReadsAtTheLimit {
             }
             ex.getResponseHeaders()
                 .add("Content-Type", file ? "application/octet-stream" : "application/json");
-            ex.sendResponseHeaders(200, length);
-            if (never) {
-              // Spaces, a chunk at a time, until the node gives up the answer.
+            ex.sendResponseHeaders(200, unknown ? 0 : length);
+            if (padded) {
+              // A JSON object of spaces, a chunk at a time, until it ends or the node gives it up.
               byte[] chunk = new byte[64 * 1024];
               java.util.Arrays.fill(chunk, (byte) ' ');
+              try {
+                ex.getResponseBody().write('{');
+                for (long sent = 2; sent < length; sent += chunk.length) {
+                  ex.getResponseBody().write(chunk, 0, (int) Math.min(chunk.length, length - sent));
+                }
+                ex.getResponseBody().write('}');
+              } catch (java.io.IOException given) {
+                // the node closed it
+              }
+            } else if (file) {
+              byte[] chunk = new byte[64 * 1024];
               try {
                 for (long sent = 0; sent < length; sent += chunk.length) {
                   ex.getResponseBody().write(chunk);
                 }
               } catch (java.io.IOException given) {
                 // the node closed it
-              }
-            } else if (file) {
-              byte[] chunk = new byte[64 * 1024];
-              for (long sent = 0; sent < length; sent += chunk.length) {
-                ex.getResponseBody().write(chunk);
               }
             } else {
               ex.getResponseBody().write(list);
@@ -174,6 +187,9 @@ public final class ReadsAtTheLimit {
           if (size == length && p.path("size").asLong() == length) {
             results++;
           }
+        } else if (padded) {
+          System.out.println("A result: " + p.size() + " fields");
+          results++;
         } else {
           System.out.println("A list result: " + p.path("bots").size() + " bots");
           if (p.path("bots").size() > 1000) {

@@ -132,6 +132,32 @@ class LimitTest {
     reads512("list-big", "a", "true");
   }
 
+  /**
+   * 150 MB sent without a Content-Length, through each read that has no size of its own: SOAR
+   * Action's file read and JSON read (the kit's reading), SOAR Messages' download-file and SOAR
+   * Bot's reply file (this plugin's reading). Each is a result or a refusal in words, and the
+   * server stays up. Each runs in a JVM of its own, so an exit in one does not hide the others.
+   */
+  @Test
+  void aFileOf150MbWithNoLengthReadBySoarActionOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
+    reads512("file-unknown", "a", "false");
+  }
+
+  @Test
+  void aJsonAnswerOf150MbWithNoLengthReadBySoarActionOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
+    reads512("list-unknown", "a", "false");
+  }
+
+  @Test
+  void aDownloadOf150MbWithNoLengthBySoarMessagesOn512MbIsTheFileOrWordsNeverAnExit() throws Exception {
+    downloads512("messages", "a", "either", "150", "unknown-length");
+  }
+
+  @Test
+  void aReplyFileOf150MbWithNoLengthForSoarBotOn512MbIsTheFileOrWordsNeverAnExit() throws Exception {
+    downloads512("bot", "a", "either", "150", "unknown-length");
+  }
+
   /** An answer longer than the whole heap can never fit: refused in words, never an exit. */
   @Test
   void oneReadThatCanNeverFitOn512MbIsRefusedInWordsNeverAnExit() throws Exception {

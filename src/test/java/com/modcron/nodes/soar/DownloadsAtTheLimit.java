@@ -34,7 +34,8 @@ import tools.jackson.databind.node.ObjectNode;
  * holds the downloads until all have arrived, so they are read at once.
  *
  * <p>Arguments: {@code <messages|bot> <nodes, comma-separated> <expect: file|words|words:<what
- * they say>|either> [mib]}.
+ * they say>|either> [mib] [unknown-length]}: with {@code unknown-length} the files are sent
+ * without a Content-Length (chunked), as a proxy may.
  * Prints what arrived; exits 0 when every node ended in a whole file (each attachment of the length
  * sent) or a refusal in words, as expected; 1 otherwise. Running out of memory ends the JVM.
  */
@@ -52,14 +53,18 @@ public final class DownloadsAtTheLimit {
     ex.close();
   }
 
+  static volatile boolean unknownLength;
+
   static void file(HttpExchange ex, long length) throws IOException {
     ex.getResponseHeaders().add("Content-Type", "application/octet-stream");
-    ex.sendResponseHeaders(200, length);
+    ex.sendResponseHeaders(200, unknownLength ? 0 : length);
     byte[] chunk = new byte[64 * 1024];
     try (OutputStream out = ex.getResponseBody()) {
       for (long sent = 0; sent < length; sent += chunk.length) {
         out.write(chunk, 0, (int) Math.min(chunk.length, length - sent));
       }
+    } catch (IOException given) {
+      // the node gave the answer up (refused in words)
     }
   }
 
@@ -68,6 +73,7 @@ public final class DownloadsAtTheLimit {
     String mode = args[0];
     List<String> nodes = List.of(args[1].split(","));
     String expect = args[2];
+    unknownLength = args.length > 4 && args[4].equals("unknown-length");
     List<Long> sizes = new ArrayList<>();
     for (String m : (args.length > 3 ? args[3] : "50").split(",")) {
       sizes.add(Long.parseLong(m) << 20);
