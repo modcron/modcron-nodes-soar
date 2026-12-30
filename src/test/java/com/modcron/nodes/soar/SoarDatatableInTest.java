@@ -282,14 +282,14 @@ class SoarDatatableInTest extends SoarTestBase {
     tick(h);
     rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
     h.beforeRefusal = () -> node.stop(h);
-    h.backedUp = "'t' was stopped while its message waited for room in 'b'; nothing was emitted";
+    h.noRoom = "'t' was stopped while its message waited for room in 'b'; nothing was emitted";
     tick(h);
     Thread.interrupted(); // the tick ran on this thread
     assertThat(h.alarm).isNull();
     assertThat(h.logLines).noneMatch(l -> l.contains("The server is busy"));
     assertThat(h.failures).isEmpty();
     assertThat(h.emitted).isEmpty();
-    h.backedUp = null;
+    h.noRoom = null;
     h.beforeRefusal = null;
     new SoarDatatableIn().start(h); // a new start carries on from the saved place
     tick(h);
@@ -297,7 +297,7 @@ class SoarDatatableInTest extends SoarTestBase {
   }
 
   /**
-   * A flow that is backed up refuses the row: the poll says so in the log and the alarm, never
+   * A flow that has no room refuses the row: the poll says so in the log and the alarm, never
    * fails the trigger, and the next poll after the flow takes messages sends it once and clears the
    * alarm.
    */
@@ -309,7 +309,7 @@ class SoarDatatableInTest extends SoarTestBase {
     tick(h);
     rows("[" + row(1, "a", 1) + "," + row(2, "b", 1) + "]");
     String why = "the inbox of Output out is closed for want of memory";
-    h.backedUp = why;
+    h.noRoom = why;
     for (int i = 0; i < 6; i++) {
       tick(h);
     }
@@ -321,7 +321,7 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(h.logLines).filteredOn(l -> l.equals("warn: " + text)).hasSize(6);
     assertThat(h.failures).isEmpty();
     assertThat(h.emitted).isEmpty();
-    h.backedUp = null;
+    h.noRoom = null;
     tick(h);
     assertThat(events(h)).containsExactly("entered:2");
     assertThat(h.alarm).isNull();
@@ -329,19 +329,19 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(events(h)).containsExactly("entered:2");
   }
 
-  /** Polled by hand while the flow is backed up: the caller is told, and the alarm is raised. */
+  /** Polled by hand while the flow has no room: the caller is told, and the alarm is raised. */
   @Test
   void aBackedUpFlowFailsAPollByHandInWords() throws Exception {
     serve();
     rows("[" + row(1, "a", 1) + "]");
     var node = new SoarDatatableIn();
     var h = started(node, "all", "emit-existing");
-    h.backedUp = "the inbox of Output out is closed for want of memory";
+    h.noRoom = "the inbox of Output out is closed for want of memory";
     assertThatThrownBy(() -> node.trigger(h, null))
         .isInstanceOf(com.modcron.node.NodeError.class)
         .hasMessage("The server is busy: the inbox of Output out is closed for want of memory");
     assertThat(h.alarm).startsWith("The server is busy (the inbox of Output out");
-    h.backedUp = null;
+    h.noRoom = null;
     node.trigger(h, null);
     assertThat(events(h)).containsExactly("entered:1");
     assertThat(h.alarm).isNull();
@@ -668,7 +668,7 @@ class SoarDatatableInTest extends SoarTestBase {
   }
 
   /**
-   * A poll that raised the record-limit alarm and was then refused by a backed-up flow: the busy
+   * A poll that raised the record-limit alarm and was then refused by a flow with no room: the busy
    * alarm takes its place, and the next poll that works without either clears it.
    */
   @Test
@@ -681,11 +681,11 @@ class SoarDatatableInTest extends SoarTestBase {
     }
     rows(all + "]");
     var h = started(new SoarDatatableIn(), "all", "emit-existing");
-    h.backedUp = "the inbox of Output out is closed for want of memory";
+    h.noRoom = "the inbox of Output out is closed for want of memory";
     tick(h); // over the limit (its alarm), then the first row refused (the busy alarm)
     assertThat(h.alarm).startsWith("The server is busy (");
     rows("[" + row(1, "r", 1) + "]"); // back under the limit
-    h.backedUp = null;
+    h.noRoom = null;
     tick(h); // the events the first poll found are sent now, each once
     assertThat(events(h)).startsWith("entered:1").doesNotHaveDuplicates();
     assertThat(h.alarm).isNull();

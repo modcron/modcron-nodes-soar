@@ -132,7 +132,7 @@ final class Capabilities {
   }
 
   /**
-   * Titles of capabilities a later SOAR adds, as SOAR shows them in Settings → Modcron; not in
+   * Titles of capabilities a later SOAR adds, as SOAR shows them in Settings › Modcron; not in
    * {@link #KNOWN}, which is SOAR 1.1.0's list.
    */
   static final java.util.Map<String, String> LATER_TITLES =

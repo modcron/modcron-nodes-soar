@@ -11,7 +11,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * SOAR Bot In while the flow is backed up: 503 with Retry-After and the code flow-busy (not the
+ * SOAR Bot In while the flow has no room: 503 with Retry-After and the code flow-busy (not the
  * disabled answer), and the post's seq is not kept as seen, so SOAR's next try is sent on.
  */
 class SoarBotInBusyTest {

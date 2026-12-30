@@ -225,7 +225,7 @@ class SoarGroupInTest {
   void aRefusedMessageHoldsOnlyThatNodeAndComesAgainWithoutLossOrDuplicate() {
     Running busy = started(config(List.of("g-1")));
     Running other = started(config(List.of("g-1")));
-    busy.host().backedUp = "the inbox of gate is closed for want of memory";
+    busy.host().noRoom = "the inbox of gate is closed for want of memory";
     // The held node's refusal is slow, so the other node finishes first: the busy node's log line
     // comes after (the test once asserted it at once and went red when the held node was late).
     busy.host().beforeRefusal = () -> quiet();
@@ -235,11 +235,11 @@ class SoarGroupInTest {
     soar.post("g-1", "anna", "c");
     await(() -> other.host().emitted.size() == 3, "the other node goes on");
     await(
-        () -> busy.host().logLines.stream().anyMatch(l -> l.contains("the flow is backed up")),
+        () -> busy.host().logLines.stream().anyMatch(l -> l.contains("the flow has no room")),
         "the held node's refusal in its log");
     assertThat(busy.host().emitted).isEmpty();
     busy.host().beforeRefusal = null;
-    busy.host().backedUp = null;
+    busy.host().noRoom = null;
     await(() -> busy.host().emitted.size() == 3, "the held node catches up");
     quiet();
     assertThat(texts(busy)).containsExactly("a", "b", "c");
@@ -250,12 +250,12 @@ class SoarGroupInTest {
   void aNodeStartedWhileAnotherIsHeldBackGetsNothingFromBeforeItStarted() {
     // The stream polls from the held node's place; the new node must skip it.
     Running busy = started(config(List.of("g-1")));
-    busy.host().backedUp = "the inbox of gate is closed for want of memory";
+    busy.host().noRoom = "the inbox of gate is closed for want of memory";
     soar.post("g-1", "anna", "old1");
     soar.post("g-1", "anna", "old2");
     Running late = started(config(List.of("g-1")));
     soar.post("g-1", "anna", "new");
-    busy.host().backedUp = null;
+    busy.host().noRoom = null;
     await(() -> busy.host().emitted.size() == 3, "the held node catches up");
     await(() -> late.host().emitted.size() >= 1, "the new node's message");
     quiet();

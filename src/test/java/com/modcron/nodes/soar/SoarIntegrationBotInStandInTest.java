@@ -77,7 +77,7 @@ class SoarIntegrationBotInStandInTest {
     awaitPlace(bot);
     awaitPlace(group);
 
-    bot.backedUp = "the inbox of tickets is closed for want of memory";
+    bot.noRoom = "the inbox of tickets is closed for want of memory";
     bot.beforeRefusal = SoarGroupInTest::quiet;
     soar.botSend("ticket-intake", "helper-bot", "a");
     soar.post("g-1", "anna", "group 1");
@@ -85,12 +85,12 @@ class SoarIntegrationBotInStandInTest {
     soar.post("g-1", "anna", "group 2");
     SoarGroupInTest.await(() -> group.emitted.size() == 2, "the group node goes on");
     SoarGroupInTest.await(
-        () -> bot.logLines.stream().anyMatch(l -> l.contains("the flow is backed up")),
+        () -> bot.logLines.stream().anyMatch(l -> l.contains("the flow has no room")),
         "the held node's refusal in its log");
     assertThat(bot.emitted).isEmpty();
 
     bot.beforeRefusal = null;
-    bot.backedUp = null;
+    bot.noRoom = null;
     soar.botSend("ticket-intake", "helper-bot", "c");
     SoarGroupInTest.await(() -> bot.emitted.size() == 3, "the held node catches up");
     SoarGroupInTest.quiet();

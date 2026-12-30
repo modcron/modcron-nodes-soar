@@ -80,8 +80,8 @@ class CapabilitiesTest {
     assertThat(Capabilities.title("bot.dance")).isEqualTo("bot.dance");
     assertThat(Integration.switchedOff("bot.dance"))
         .isEqualTo(
-            "SOAR has switched off 'bot.dance' for this integration: turn it on in SOAR →"
-                + " Settings → Modcron");
+            "SOAR has switched off 'bot.dance' for this integration: turn it on in"
+                + " Settings › Modcron in SOAR");
   }
 
   @Test

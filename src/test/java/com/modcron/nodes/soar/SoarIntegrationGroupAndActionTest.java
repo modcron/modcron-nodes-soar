@@ -272,7 +272,7 @@ class SoarIntegrationGroupAndActionTest {
     start(SoarIntegrationAction.class, Map.of("action", "bot.compact", "bot", "demo-bot"), false);
     String words =
         "SOAR does not offer 'Compact the context' (bot.compact) to this integration: it is not in"
-            + " SOAR's list of capabilities (switched off in SOAR → Settings → Modcron, or this"
+            + " SOAR's list of capabilities (switched off in Settings › Modcron in SOAR, or this"
             + " SOAR has no such capability)";
     assertThat(h.awaitAlarm().text()).isEqualTo(words);
     assertThat(h.log()).contains("SOAR 1.1.0: 14 capabilities enabled for this integration");
@@ -295,7 +295,7 @@ class SoarIntegrationGroupAndActionTest {
     start(SoarIntegrationAction.class, Map.of("action", "instance.dance"), false);
     String words =
         "SOAR does not offer 'instance.dance' to this integration: it is not in SOAR's list of"
-            + " capabilities (switched off in SOAR → Settings → Modcron, or this SOAR has no such"
+            + " capabilities (switched off in Settings › Modcron in SOAR, or this SOAR has no such"
             + " capability)";
     assertThat(h.awaitAlarm().text()).isEqualTo(words);
     h.send("{}");

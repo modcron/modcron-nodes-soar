@@ -52,7 +52,7 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     return b;
   }
 
-  /** When set, every emit throws it (e.g. an Overloaded: the flow is backed up). */
+  /** When set, every emit throws it (e.g. an Overloaded: the flow has no room). */
   RuntimeException emitRefusal;
 
   /**
@@ -211,8 +211,8 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     return new TestMessage(payload, Set.of(), 5, List.of(), null);
   }
 
-  /** Not null: every emit is refused with these words, as the engine does when the flow is backed up. */
-  volatile String backedUp;
+  /** Not null: every emit is refused with these words, as the engine does when the flow has no room. */
+  volatile String noRoom;
 
   /** Not null: runs just before an emit is refused (e.g. a stop, as when the stop ended the wait). */
   volatile Runnable beforeRefusal;
@@ -221,12 +221,12 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     if (disabled) {
       throw new com.modcron.node.TriggerDisabled("disabled");
     }
-    if (backedUp != null) {
+    if (noRoom != null) {
       Runnable before = beforeRefusal;
       if (before != null) {
         before.run();
       }
-      throw new com.modcron.node.Overloaded(backedUp);
+      throw new com.modcron.node.Overloaded(noRoom);
     }
     if (emitRefusal != null) {
       throw emitRefusal;

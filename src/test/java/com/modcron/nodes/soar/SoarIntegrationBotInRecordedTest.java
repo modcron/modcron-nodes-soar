@@ -790,7 +790,7 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(bot.host().alarms)
         .contains(
             "SOAR has switched off 'Messages to its addresses (events)' for this integration:"
-                + " turn it on in SOAR → Settings → Modcron");
+                + " turn it on in Settings › Modcron in SOAR");
     SoarGroupInTest.await(() -> group.host().emitted.size() == 2, "the group's messages");
     assertThat(group.host().alarm).isNull();
     assertThat(bot.host().emitted).isEmpty();

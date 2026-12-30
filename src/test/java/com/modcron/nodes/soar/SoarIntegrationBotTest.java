@@ -333,8 +333,8 @@ class SoarIntegrationBotTest {
     Message e = h.nextError();
     assertThat(e.error().what())
         .isEqualTo(
-            "SOAR refused the integration key (wrong, revoked or expired): make a new key in SOAR"
-                + " → Settings → Modcron");
+            "SOAR refused the integration key (wrong, revoked or expired): make a new key in"
+                + " Settings › Modcron in SOAR");
     assertThat(String.join("\n", h.log())).doesNotContain(wrong);
     assertThat(e.toString()).doesNotContain(wrong);
     assertThat(h.alarm().text()).doesNotContain(wrong);

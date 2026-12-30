@@ -10,10 +10,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
- * What an inbound trigger answers its caller when the engine refuses an emit because the flow is
- * backed up ({@link Overloaded}): 503 with {@code Retry-After} and the code {@code flow-busy}, so a
+ * What an inbound trigger answers its caller when the engine refuses an emit because the flow has
+ * no room ({@link Overloaded}): 503 with {@code Retry-After} and the code {@code flow-busy}, so a
  * caller can tell it from a stopped or disabled trigger ("Unavailable."). The body never says which
- * node is backed up (the endpoints are public); the node log does, at most once in ten seconds per
+ * node has no room (the endpoints are public); the node log does, at most once in ten seconds per
  * node, with a count of the refusals in between.
  */
 final class FlowBusy {
@@ -57,7 +57,7 @@ final class FlowBusy {
         return;
       }
       line =
-          "A message was refused, the flow is backed up: "
+          "A message was refused, the flow has no room: "
               + Why.of(e)
               + (unlogged == 0 ? "" : " (" + unlogged + " more refused since the last line)");
       logged = true;

@@ -309,7 +309,7 @@ class SoarIntegrationDatatableTest {
     assertThat(h.alarm().text())
         .isEqualTo(
             "SOAR has switched off 'Delete datatable records' for this integration: turn it on in"
-                + " SOAR → Settings → Modcron");
+                + " Settings › Modcron in SOAR");
     assertThat(calls("DELETE")).isEmpty();
   }
 

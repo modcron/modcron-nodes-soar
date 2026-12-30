@@ -94,7 +94,7 @@ class OneTypeSwitchedOffTest {
     assertThat(bot.alarms)
         .contains(
             "SOAR has switched off 'Messages to its addresses (events)' for this integration:"
-                + " turn it on in SOAR → Settings → Modcron");
+                + " turn it on in Settings › Modcron in SOAR");
     assertThat(group.alarm).isNull();
     assertThat(table.alarm).isNull();
     assertThat(bot.emitted).isEmpty();

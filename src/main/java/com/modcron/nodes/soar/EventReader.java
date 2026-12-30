@@ -753,7 +753,7 @@ abstract class EventReader implements EventStream.Member {
       wait = busyWait;
       busyWait = busyWait.multipliedBy(2).compareTo(BUSY_MAX) > 0 ? BUSY_MAX : busyWait.multipliedBy(2);
     }
-    host.log().warn("A message was refused, the flow is backed up: " + Why.of(e) + "; trying again in " + wait.toSeconds() + " s from that message");
+    host.log().warn("A message was refused, the flow has no room: " + Why.of(e) + "; trying again in " + wait.toSeconds() + " s from that message");
     try {
       pause(wait);
     } finally {

@@ -53,14 +53,14 @@ final class Integration {
 
   /** What a 401 says. */
   static final String KEY_REFUSED =
-      "SOAR refused the integration key (wrong, revoked or expired): make a new key in SOAR →"
-          + " Settings → Modcron";
+      "SOAR refused the integration key (wrong, revoked or expired): make a new key in"
+          + " Settings › Modcron in SOAR";
 
   /** What a 403 naming a capability says. */
   static String switchedOff(String capability) {
     return "SOAR has switched off '"
         + Capabilities.title(capability)
-        + "' for this integration: turn it on in SOAR → Settings → Modcron";
+        + "' for this integration: turn it on in Settings › Modcron in SOAR";
   }
 
   static final String SERVICE_HELP =

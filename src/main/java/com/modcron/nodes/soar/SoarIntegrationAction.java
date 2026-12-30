@@ -229,8 +229,8 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
   static String notOffered(String id) {
     return "SOAR does not offer "
         + named(id)
-        + " to this integration: it is not in SOAR's list of capabilities (switched off in SOAR →"
-        + " Settings → Modcron, or this SOAR has no such capability)";
+        + " to this integration: it is not in SOAR's list of capabilities (switched off in"
+        + " Settings › Modcron in SOAR, or this SOAR has no such capability)";
   }
 
   /** What a message says when SOAR's list of capabilities could not be had. */

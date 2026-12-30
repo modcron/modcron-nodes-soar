@@ -340,7 +340,7 @@ class SoarIntegrationDatatableInRecordedTest {
     assertThat(r.host().alarms)
         .contains(
             "SOAR has switched off 'Datatable changes (events)' for this integration: turn it on"
-                + " in SOAR → Settings → Modcron");
+                + " in Settings › Modcron in SOAR");
   }
 
   @Test

@@ -284,8 +284,8 @@ final class LiveLists {
     if (c == null) {
       // Not the id itself: the server blanks config text echoed in a form's words.
       throw new NodeError(
-          "SOAR does not offer this capability to this integration: it is switched off in SOAR →"
-              + " Settings → Modcron, or this SOAR does not have it.");
+          "SOAR does not offer this capability to this integration: it is switched off in"
+              + " Settings › Modcron in SOAR, or this SOAR does not have it.");
     }
     List<Param> out = new ArrayList<>();
     for (JsonNode p : c.path("params")) {

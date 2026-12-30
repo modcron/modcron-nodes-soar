@@ -38,7 +38,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " object is answered 400 and sends nothing, and a disabled trigger answers 503 (also"
             + " while it is reset, restarted after a crash or redeployed, and while it is hard"
             + " failed until a reset: its path is held with Retry-After, never 404); while the flow"
-            + " is backed up the answer is 503 with Retry-After and the code 'flow-busy' (the node"
+            + " has no room the answer is 503 with Retry-After and the code 'flow-busy' (the node"
             + " log says which node). Messages from the names in Ignore senders are answered but"
             + " not sent on: put the name your own SOAR Messages node sends as there, or its posts"
             + " come back. SOAR has no way for an outside caller to poll a group, so this is the"

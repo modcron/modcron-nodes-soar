@@ -49,7 +49,7 @@ import tools.jackson.databind.node.ArrayNode;
             + " object is answered 400, a missing signing secret 503, and a disabled trigger"
             + " answers 503 (also while it is reset, restarted after a crash or redeployed, and"
             + " while it is hard failed until a reset: its path is held with Retry-After, never"
-            + " 404); while the flow is backed up the answer is 503 with Retry-After and the code"
+            + " 404); while the flow has no room the answer is 503 with Retry-After and the code"
             + " 'flow-busy' (the node log says which node), and SOAR's next try may get through."
             + " Attachment addresses need the caller key: fetch them with SOAR Bot. If the node's"
             + " context is full, so that the seq cannot be remembered, the post is sent on all the"

@@ -68,7 +68,7 @@ final class SoarPoller {
           + " alarm. If the node's context is full and the saved place cannot be written, the"
           + " alarm says so, the place stays where it was, and the next poll tries again; nothing"
           + " is sent twice."
-          + " If the flow is backed up, the server makes the poll wait for room or refuses a"
+          + " If the flow has no room, the server makes the poll wait for room or refuses a"
           + " message; a refusal is told: the alarm says so, the place stays where it was, and the"
           + " next poll tries again. Either way nothing is lost.";
 
@@ -251,7 +251,7 @@ final class SoarPoller {
   }
 
   /**
-   * The server refused a message: the flow is backed up or the memory short ({@link Overloaded}).
+   * The server refused a message: the flow has no room or the memory short ({@link Overloaded}).
    * Like a full context: the alarm names it, the place stays where it was, nothing is counted
    * as a failure, and the next poll tries again; the next poll that works clears the
    * alarm (an alarm the round raised earlier in this poll gives way to it).
