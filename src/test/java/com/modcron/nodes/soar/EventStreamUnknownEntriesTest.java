@@ -201,6 +201,44 @@ class EventStreamUnknownEntriesTest {
     assertThat(troubles).containsExactly(EventStream.ENDED);
   }
 
+  /**
+   * After an Error ended the shared poll thread, the fresh thread waits before it polls, so an
+   * Error that comes back at once cannot poll in a tight loop: no poll in the wait, polls after it.
+   */
+  @Test
+  void theFreshPollThreadAfterAnErrorWaitsBeforeItPolls() throws Exception {
+    EventStream.testWait = Duration.ofSeconds(2);
+    var once = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var fine = new java.util.concurrent.atomic.AtomicInteger();
+    var endedAt = new java.util.concurrent.atomic.AtomicInteger(-1);
+    var h = new TestHost<SoarIntegrationDatatableIn.Config>(
+        new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    h.services.put("soar", soar.service());
+    var m =
+        new Fake(h, T, Set.of("orders"), true, 5) {
+          @Override
+          public void fine() {
+            if (once.getAndSet(false)) {
+              throw new StackOverflowError();
+            }
+            fine.incrementAndGet();
+          }
+
+          @Override
+          public void trouble(String words) {
+            if (words.equals(EventStream.ENDED)) {
+              endedAt.compareAndSet(-1, soar.polls.size());
+            }
+          }
+        };
+    members.add(m);
+    stream = EventStream.join(soar.service(), m, true);
+    SoarGroupInTest.await(() -> endedAt.get() >= 0, "the nodes told");
+    Thread.sleep(1000); // half the wait
+    assertThat(soar.polls.size()).as("no poll in the wait").isEqualTo(endedAt.get());
+    SoarGroupInTest.await(() -> fine.get() >= 1, "a good poll after the wait");
+  }
+
   /** A member that leaves during the wait after such an Error ends it: no fresh thread polls. */
   @Test
   void aLeaveDuringTheWaitAfterAnErrorStartsNoFreshPoll() throws Exception {
