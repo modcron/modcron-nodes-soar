@@ -286,7 +286,7 @@ class SoarDatatableInTest extends SoarTestBase {
     tick(h);
     Thread.interrupted(); // the tick ran on this thread
     assertThat(h.alarm).isNull();
-    assertThat(h.logLines).noneMatch(l -> l.contains("The server is busy"));
+    assertThat(h.logLines).noneMatch(l -> l.contains("was refused room"));
     assertThat(h.failures).isEmpty();
     assertThat(h.emitted).isEmpty();
     h.noRoom = null;
@@ -314,9 +314,9 @@ class SoarDatatableInTest extends SoarTestBase {
       tick(h);
     }
     String text =
-        "The server is busy ("
+        "Polling SOAR was refused room, so it keeps its place and tries again at the next poll ("
             + why
-            + "): the trigger's place stays where it was, and the next poll tries again";
+            + ")";
     assertThat(h.alarm).isEqualTo(text);
     assertThat(h.logLines).filteredOn(l -> l.equals("warn: " + text)).hasSize(6);
     assertThat(h.failures).isEmpty();
@@ -340,7 +340,8 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThatThrownBy(() -> node.trigger(h, null))
         .isInstanceOf(com.modcron.node.NodeError.class)
         .hasMessage("The server has no room for this now: the inbox of Output out is closed for want of memory");
-    assertThat(h.alarm).startsWith("The server is busy (the inbox of Output out");
+    assertThat(h.alarm)
+        .startsWith("Polling SOAR was refused room, so it keeps its place and tries again at the next poll (the inbox of Output out");
     h.noRoom = null;
     node.trigger(h, null);
     assertThat(events(h)).containsExactly("entered:1");
@@ -683,7 +684,7 @@ class SoarDatatableInTest extends SoarTestBase {
     var h = started(new SoarDatatableIn(), "all", "emit-existing");
     h.noRoom = "the inbox of Output out is closed for want of memory";
     tick(h); // over the limit (its alarm), then the first row refused (the busy alarm)
-    assertThat(h.alarm).startsWith("The server is busy (");
+    assertThat(h.alarm).startsWith("Polling SOAR was refused room, so it keeps its place");
     rows("[" + row(1, "r", 1) + "]"); // back under the limit
     h.noRoom = null;
     tick(h); // the events the first poll found are sent now, each once

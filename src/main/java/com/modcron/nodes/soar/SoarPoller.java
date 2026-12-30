@@ -264,9 +264,13 @@ final class SoarPoller {
   }
 
   static String busyText(Overloaded e) {
-    return "The server is busy ("
-        + Why.of(e)
-        + "): the trigger's place stays where it was, and the next poll tries again";
+    String why = Why.of(e).strip();
+    while (why.endsWith(".")) {
+      why = why.substring(0, why.length() - 1); // in brackets, with no full stop of its own
+    }
+    return "Polling SOAR was refused room, so it keeps its place and tries again at the next poll ("
+        + why
+        + ")";
   }
 
   /**
