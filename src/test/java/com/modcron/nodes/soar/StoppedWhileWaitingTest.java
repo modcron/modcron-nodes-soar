@@ -538,6 +538,24 @@ class StoppedWhileWaitingTest {
   }
 
   @Test
+  void whatAPreviewSaysItSentIsNotWrittenToTheContext() {
+    TestHost<SoarService> host = new TestHost<>(new SoarService(soar.base()));
+    NodeHost<?> preview =
+        (NodeHost<?>)
+            Proxy.newProxyInstance(
+                StoppedWhileWaitingTest.class.getClassLoader(),
+                new Class<?>[] {NodeHost.class},
+                (proxy, method, args) ->
+                    method.getName().equals("simulating") ? (Object) true : method.invoke(host, args));
+    Message in = TestMessage.of("{}");
+    SentMessage sent = new SentMessage("soar:key", 1, 0, FakeSoar.J.createObjectNode(), host.now());
+    sent.keep(preview, in);
+    assertThat(SentMessage.of(host, in)).isNull();
+    sent.keep(host, in);
+    assertThat(SentMessage.of(host, in)).as("outside a preview it is").isNotNull();
+  }
+
+  @Test
   void anotherOperationAfterTheStopStillEndsTheWait() throws Exception {
     use("bot");
     deploy(BOT);
@@ -666,6 +684,38 @@ class StoppedWhileWaitingTest {
     say("from-bot", "yes");
     assertThat(seen("got").poll(30, TimeUnit.SECONDS)).isNotNull();
     assertThat(nothingKept()).isTrue();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"bot", "integration"})
+  void whatWasSentIsStillKeptAfterSixDaysWhenAnotherMessageIsSent(String node) throws Exception {
+    use(node);
+    deploy(config);
+    send();
+    awaitTheWait();
+    WAITING.clear();
+    engine.operate().perform("test", "p", "reset", null); // it leaves by the error output; what was sent stays kept
+    assertThat(seen("err").poll(30, TimeUnit.SECONDS)).isNotNull();
+    clock.pass(Duration.ofDays(6)); // a time of its own, not counted from the constant
+    send();
+    awaitTheWait();
+    assertThat(kept().keySet().stream().filter(k -> k.startsWith(SentMessage.KEY))).hasSize(2);
+  }
+
+  @Test
+  void aTimeLimitThatIsOverWhenTheSendAnswersIsNotFollowedByARead() throws Exception {
+    use("integration");
+    nextSend = () -> {
+      long seq = say("to-bot", "Where is order 17?").path("seq").asLong();
+      clock.pass(Duration.ofHours(1));
+      return Reply.ok("{\"seq\":" + seq + ",\"messageId\":\"m-1\",\"botState\":\"running\",\"timedOut\":true,\"replies\":[]}");
+    };
+    deploy(config);
+    send();
+    Message out = seen("got").poll(30, TimeUnit.SECONDS);
+    assertThat(out).as("error output: " + seen("err")).isNotNull();
+    assertThat(out.payload().path("timedOut").asBoolean()).isTrue();
+    assertThat(soar.requests("GET", ".*/messages")).isEmpty();
   }
 
   @Test
