@@ -386,6 +386,39 @@ class KeepsTryingTest {
     await(() -> now.context(Context.Level.NODE).get(EventReader.BEHIND_KEY) == null, "nothing left to read");
   }
 
+  /**
+   * A node whose settings change from chosen groups to every group while one of them is left out
+   * (SOAR did not know it): what was posted in that one before the change is still read, once.
+   */
+  @Test
+  void whatWasPostedInALeftOutGroupComesOnceAfterTheSettingsChangeToEveryGroup() {
+    soar.group("g-9", "away");
+    EventStream.unknownWaitFirst = Duration.ofHours(1);
+    var node = new SoarGroupIn();
+    var h = start(node, new SoarGroupIn.Config("soar", List.of("g-9", "g-1"), false, false), Map.of());
+    awaitListening(h);
+    soar.post("g-9", "anna", "a1");
+    await(() -> h.emitted.size() == 1, "the message before");
+    soar.withoutGroup("g-9");
+    await(() -> h.alarm != null, "its alarm");
+    soar.post("g-1", "anna", "b1");
+    await(() -> h.emitted.size() == 2, "the other group goes on");
+    soar.group("g-9", "away");
+    soar.post("g-9", "anna", "a2");
+    soar.post("g-1", "anna", "b2");
+    await(() -> h.emitted.size() == 3, "the other group's next");
+    node.stop(h);
+    assertThat(h.context(Context.Level.NODE).get(EventReader.BEHIND_KEY)).as("g-9 to read").isNotNull();
+    var every = start(new SoarGroupIn(), new SoarGroupIn.Config("soar", List.of(), false, false), kept(h));
+    soar.post("g-9", "anna", "a3");
+    await(() -> texts(every).containsAll(List.of("a2", "a3")), "what was posted in g-9");
+    quiet();
+    assertThat(texts(every)).filteredOn(t -> t.startsWith("a")).containsExactly("a2", "a3");
+    assertThat(texts(h)).containsExactly("a1", "b1", "b2");
+    assertThat(every.logLines).noneMatch(l -> l.contains("may have been missed"));
+    await(() -> every.context(Context.Level.NODE).get(EventReader.BEHIND_KEY) == null, "nothing left to read");
+  }
+
   /** The shared poll goes back for a node that is further behind: what was read alone is skipped. */
   @Test
   void whatWasReadAfterwardsDoesNotComeAgainWithAPollFromFurtherBack() {

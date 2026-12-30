@@ -985,12 +985,14 @@ abstract class EventReader implements EventStream.Member {
     List<Behind> lost = new ArrayList<>();
     List<String> lostIn = new ArrayList<>();
     synchronized (this) {
-      if (saved.fresh() || entries == null) {
+      if (saved.fresh() || (entries == null && !page.covers(type(), null))) {
         return;
       }
-      // One the node no longer follows (its settings changed) is not read any more.
+      // One the node no longer follows (its settings changed) is not read any more. A node that
+      // follows every one (its settings changed to that) still reads what it was behind on.
       boolean changed =
-          behind.keySet().removeIf(e -> !entries.contains(e) && !notFound.contains(e));
+          entries != null
+              && behind.keySet().removeIf(e -> !entries.contains(e) && !notFound.contains(e));
       for (String name : notFound) {
         if (!behind.containsKey(name)) {
           behind.put(name, new Behind(Instant.now(), saved, null));
@@ -998,7 +1000,7 @@ abstract class EventReader implements EventStream.Member {
         }
       }
       Long here = reached(saved);
-      for (String entry : entries) {
+      for (String entry : entries != null ? entries : new ArrayList<String>(behind.keySet())) {
         Behind b = behind.get(entry);
         if (!page.covers(type(), Set.of(entry))) {
           if (b != null && b.until() != null) {
