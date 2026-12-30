@@ -875,6 +875,88 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(soar.requests("GET", ROWS)).hasSize(stopped + 2);
   }
 
+  /** A key corrected while a poll is under way must not pass for the one that was refused. */
+  @Test
+  void aKeyCorrectedWhileARefusedPollRunsIsTriedAtTheNextTick() throws Exception {
+    var h = refused(new SoarDatatableIn(), 60);
+    tick(h);
+    h.advance(java.time.Duration.ofSeconds(60));
+    soar.on(
+        "GET",
+        ROWS,
+        s -> {
+          h.secrets.put("key", "KEY-456");
+          return Reply.error(401, "bad key");
+        });
+    tick(h); // the second refusal: with the same key, the next try would be minutes away
+    int before = soar.requests("GET", ROWS).size();
+    h.advance(java.time.Duration.ofSeconds(60));
+    tick(h);
+    assertThat(soar.requests("GET", ROWS)).hasSize(before + 1);
+  }
+
+  /** The span alone does not stop it: a refusal or two after a long gap are not five. */
+  @Test
+  void aSpanThatIsOverDoesNotStopItBeforeTheFifthRefusal() throws Exception {
+    var h = refused(new SoarDatatableIn(), 5);
+    tick(h);
+    for (int i = 2; i <= 4; i++) {
+      h.advance(java.time.Duration.ofMinutes(15));
+      tick(h);
+      assertThat(h.alarm).contains("may need signing in again");
+    }
+    h.advance(java.time.Duration.ofMinutes(15));
+    tick(h);
+    assertThat(h.alarm).contains("has stopped polling");
+  }
+
+  @Test
+  void aStoppedTriggerWhoseKeyCannotBeReadMakesNoCallAndStaysStopped() throws Exception {
+    var h = refused(new SoarDatatableIn(), 5);
+    triedAt(h, 5, 600);
+    int stopped = soar.requests("GET", ROWS).size();
+    String key = h.secrets.remove("key");
+    tick(h);
+    h.secrets.put("key", key);
+    tick(h);
+    assertThat(soar.requests("GET", ROWS)).hasSize(stopped);
+    assertThat(h.logLines).noneMatch(l -> l.contains("trying again"));
+  }
+
+  /** A 403 is not a refused key: SOAR took the key, so the refusals before it are over. */
+  @Test
+  void anAnswerThatAnOperatorMustActOnStartsTheCountAgain() throws Exception {
+    var h = refused(new SoarDatatableIn(), 5);
+    triedAt(h, 5, 300);
+    failure = Reply.error(403, "no access");
+    h.advance(java.time.Duration.ofMinutes(15));
+    tick(h);
+    failure = Reply.error(401, "bad key");
+    h.advance(java.time.Duration.ofMinutes(15));
+    tick(h);
+    assertThat(h.alarm).contains("may need signing in again");
+  }
+
+  @Test
+  void aStoppedTriggerGoesOnOnceTheSoarAddressIsChanged() throws Exception {
+    var h = refused(new SoarDatatableIn(), 5);
+    triedAt(h, 5, 600);
+    try (var other = new FakeSoar()) {
+      other.on("GET", ROWS, Reply.error(401, "bad key"));
+      h.services.put("soar", new SoarService(other.base()));
+      tick(h);
+      assertThat(other.requests("GET", ROWS)).hasSize(1);
+    }
+  }
+
+  /** An extra try must not be followed by another one interval later until the span is over. */
+  @Test
+  void afterFiveRefusalsBeforeTheSpanIsOverTheWaitIsTheRestOfIt() {
+    var five = java.time.Duration.ofSeconds(5);
+    assertThat(ReleasedSpan.waitAfter(5, java.time.Duration.ofSeconds(100), five))
+        .isEqualTo(java.time.Duration.ofSeconds(311));
+  }
+
   /** An outage says nothing about the key: the refusals before it stay counted. */
   @Test
   void anOutageBetweenRefusalsDoesNotStartTheCountAgain() throws Exception {

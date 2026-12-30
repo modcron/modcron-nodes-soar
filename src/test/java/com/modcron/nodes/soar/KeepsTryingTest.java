@@ -280,7 +280,56 @@ class KeepsTryingTest {
     Integration.Shared.forget();
     h.services.put("soar", soar.service("mck_second-key"));
     await(() -> soar.keysSent.contains("mck_second-key") && h.alarm == null, "it goes on");
+    // does it really listen again, with its address?
+    awaitListening(h);
+    if (node.equals("group")) {
+      soar.post("g-1", "anna", "after the key");
+    } else {
+      soar.botSend("ticket-intake", "demo-bot", "after the key");
+    }
+    await(() -> h.emitted.size() == 1, "what comes after the correction reaches the flow");
     assertThat(h.failures).isEmpty();
+  }
+
+  /** A place read on one SOAR means nothing on another: what that one holds is not new. */
+  @Test
+  void aServicePointedAtAnotherSoarStartsFromNowThere() throws Exception {
+    var h = listening("g-1");
+    soar.post("g-1", "anna", "on the first");
+    await(() -> h.emitted.size() == 1, "the message");
+    var other = new FakeEvents();
+    other.post("g-1", "anna", "old one");
+    other.post("g-1", "anna", "old two");
+    other.post("g-1", "anna", "old three");
+    soar.key = "mck_second-key";
+    await(() -> h.alarm != null, "the alarm");
+    h.services.put("soar", other.service());
+    await(() -> h.alarm == null && !other.pollTimes.isEmpty(), "on the other SOAR");
+    quiet();
+    other.post("g-1", "anna", "new on the other");
+    await(() -> texts(h).contains("new on the other"), "what comes now");
+    assertThat(texts(h)).containsExactly("on the first", "new on the other");
+    stops.forEach(Runnable::run);
+    stops.clear();
+    other.close();
+  }
+
+  @Test
+  void anAddressHeldUnderTheOldKeyIsLetGoWhenTheKeyChanges() {
+    soar.adminAddress("ticket-intake", true);
+    var h =
+        start(
+            new SoarIntegrationBotIn(),
+            new SoarIntegrationBotIn.Config("soar", "ticket-intake", null),
+            Map.of());
+    awaitListening(h);
+    var old = soar.service();
+    soar.key = "mck_second-key";
+    await(() -> h.alarm != null, "the alarm");
+    Integration.Shared.forget();
+    h.services.put("soar", soar.service("mck_second-key"));
+    await(() -> soar.keysSent.contains("mck_second-key") && h.alarm == null, "it goes on");
+    assertThat(Addresses.used(old)).isEmpty();
   }
 
   // ---- the service's one poll ----
