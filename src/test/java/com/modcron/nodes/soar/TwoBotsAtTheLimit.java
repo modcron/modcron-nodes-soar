@@ -25,9 +25,9 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * The limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
  * server: in a real engine with working memory sized as a server sizes it ({@link SmallServer}),
- * two SOAR Bot (integration) nodes wait at once, each for a reply of 1 MiB (16 replies of 64 KiB,
+ * two SOAR Bot (integration) nodes wait at once, each for a reply of 1 MB (16 replies of 64 KB,
  * SOAR's longest text). The stand-in SOAR answers {@code GET /capabilities} with the recorded file
- * and each send with the recorded waited answer, its replies made 1 MiB, after holding both sends
+ * and each send with the recorded waited answer, its replies made 1 MB, after holding both sends
  * until both have arrived. Each node must end in a result or a refusal in words, never an exit.
  * Prints what arrived; exits 0 when both came with all 16 replies or a refusal in words; 1
  * otherwise.
@@ -62,7 +62,7 @@ public final class TwoBotsAtTheLimit {
     }
   }
 
-  /** The recorded waited answer with its replies made 1 MiB. */
+  /** The recorded waited answer with its replies made 1 MB. */
   static byte[] bigAnswer() {
     ObjectNode a = (ObjectNode) Recorded.json("wait-answer.json");
     JsonNode template = a.path("replies").get(1);

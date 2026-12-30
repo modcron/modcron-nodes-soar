@@ -10,11 +10,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The limit test: on the smallest server (a 128 MB heap, working memory as a server sizes it), two
- * SOAR Bot (integration) nodes wait at once, each for 1 MiB of replies, and each ends in a result or
+ * SOAR Bot (integration) nodes wait at once, each for 1 MB of replies, and each ends in a result or
  * a refusal in words, never an exit; and SOAR Bot (integration) sending attachments at the limit:
- * one 19 MiB file (just under SOAR's 20 MB), delivered as a result (the files sent leave the
- * result) and kept on the result, two of 19 MiB at once and two of 8 MiB at once, each a result or a refusal
- * in words, never an exit, and one 8 MiB file delivered as a result; and SOAR Action's reads: a
+ * one 19 MB file (just under SOAR's 20 MB), delivered as a result (the files sent leave the
+ * result) and kept on the result, two of 19 MB at once and two of 8 MB at once, each a result or a refusal
+ * in words, never an exit, and one 8 MB file delivered as a result; and SOAR Action's reads: a
  * bot list just under the read's 2 MB cap and a file just under SOAR's 20 MB, one alone delivered as a result, two
  * at once each a result or a refusal in words, never an exit. And the downloads that become
  * attachments (SOAR Messages' download-file, SOAR Bot's reply files): a file of the 50 MB a download

@@ -18,10 +18,10 @@ import tools.jackson.databind.node.ObjectNode;
  * server: SOAR Action nodes each run a read at once, in a real engine with working memory sized as
  * a server sizes it ({@link SmallServer}). {@code list}: {@code instance.list-bots}, answered with
  * the recorded bot list made just under the read's 2 MB cap ({@link #LIST_BYTES}); {@code file}: {@code instance.file},
- * answered with a file of 19 MiB, written a chunk at a time. The stand-in SOAR holds the reads
+ * answered with a file of 19 MB, written a chunk at a time. The stand-in SOAR holds the reads
  * until all have arrived, so they are read at once.
  *
- * {@code file-over}: a file of 21 MiB, over SOAR's 20 MB. {@code list-big}: the bot list made just
+ * {@code file-over}: a file of 21 MB, over SOAR's 20 MB. {@code list-big}: the bot list made just
  * over {@link #BIG_LIST_BYTES}, over a read's 2 MB. {@code list-never}: an answer that says it is
  * {@link #NEVER_BYTES} long, more than the whole heap. {@code file-unknown} and {@code
  * list-unknown}: a file, and a JSON answer, of the size given (MB), sent without a Content-Length

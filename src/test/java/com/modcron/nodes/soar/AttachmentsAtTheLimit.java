@@ -24,7 +24,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
  * server: SOAR Bot (integration) nodes each send a Modcron message with an attachment of {@code
- * mib} MiB ({@code attachments: ["*"]}) at once, each from a trigger of its own, in a real engine with working memory sized as a
+ * mib} MB ({@code attachments: ["*"]}) at once, each from a trigger of its own, in a real engine with working memory sized as a
  * server sizes it ({@link SmallServer}). The stand-in SOAR reads each body through without keeping
  * it, notes its length, and answers the recorded send ({@code fixtures/bot-message-send.json}).
  *
