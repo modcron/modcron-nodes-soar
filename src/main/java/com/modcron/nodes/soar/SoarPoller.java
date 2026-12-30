@@ -67,9 +67,9 @@ final class SoarPoller {
           + " change something (403: no rights to the table; 404: no such table or REST not"
           + " enabled), the alarm is raised at once and it keeps trying, at most 5 minutes apart,"
           + " so it goes on by itself once that is done. A refused key (401) raises the alarm at"
-          + " once. At an interval of 150 s or more it keeps trying at every interval. At a shorter"
-          + " one it stops after five or more refusals, no sooner than 16 intervals and 331 s after"
-          + " the first (at 60 s, about 22 minutes), as more tries with a refused key can do harm. A"
+          + " once. At an interval of 150 seconds or more it keeps trying at every interval. At a shorter"
+          + " one it stops after five or more refusals, no sooner than 16 intervals and 331 seconds after"
+          + " the first (with 60 seconds, about 21 minutes), as more tries with a refused key can do harm. A"
           + " stopped trigger makes no call while the key stays the same, and goes on by itself"
           + " once the key or the SOAR address is changed. If the key was right all along, reset"
           + " the node, trigger it by hand, or change and deploy its flow. A poll that works clears the"
@@ -115,7 +115,7 @@ final class SoarPoller {
   /** The salted hash of what the poll under way signs in with (null: it cannot be read). */
   private byte[] signingInWith;
 
-  /** The same of the last refused poll. Kept in memory only, never written anywhere. */
+  /** The same of the last refused poll. Kept in memory only, not written anywhere. */
   private byte[] refusedWith;
 
   private java.time.Instant notBefore;
