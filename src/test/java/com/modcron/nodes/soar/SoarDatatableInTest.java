@@ -24,12 +24,18 @@ class SoarDatatableInTest extends SoarTestBase {
     page[0] = json;
   }
 
+  /** What happens while a poll that is answered with a failure is under way. */
+  volatile Runnable duringRefusedPoll = () -> {};
+
   void serve() {
     soar.on(
         "GET",
         ROWS,
         s -> {
-          if (failure != null) return failure;
+          if (failure != null) {
+            duringRefusedPoll.run();
+            return failure;
+          }
           int offset = Integer.parseInt(s.params().getOrDefault("offset", "0"));
           // rows is the whole table; serve it in pages of the requested size
           var all = FakeSoar.J.readTree(page[0]);
@@ -881,14 +887,9 @@ class SoarDatatableInTest extends SoarTestBase {
     var h = refused(new SoarDatatableIn(), 60);
     tick(h);
     h.advance(java.time.Duration.ofSeconds(60));
-    soar.on(
-        "GET",
-        ROWS,
-        s -> {
-          h.secrets.put("key", "KEY-456");
-          return Reply.error(401, "bad key");
-        });
+    duringRefusedPoll = () -> h.secrets.put("key", "KEY-456");
     tick(h); // the second refusal: with the same key, the next try would be minutes away
+    duringRefusedPoll = () -> {};
     int before = soar.requests("GET", ROWS).size();
     h.advance(java.time.Duration.ofSeconds(60));
     tick(h);
