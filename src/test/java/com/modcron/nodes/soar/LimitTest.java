@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Test;
  * in words, never an exit, and one 8 MiB file delivered as a result; and SOAR Action's reads: a
  * bot list of 2 MB and a file of 19 MiB, one alone delivered as a result, two
  * at once each a result or a refusal in words, never an exit. And the downloads that become
- * attachments (SOAR Messages' download-file, SOAR Bot's reply files): a file of the 50 MB a download
- * may be, alone and two at once, ends in the file or in words, never an exit; the reply files of one
+ * attachments (SOAR Messages' download-file, SOAR Bot's reply files): a file of 50 MB, the most a
+ * download once was, alone and two at once, ends in the file or in words, never an exit; the reply files of one
  * message are bounded by working memory: three of 40 MB are the message on a 1 GB heap and a
  * refusal in words at 128 MB.
  */
