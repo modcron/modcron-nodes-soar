@@ -134,8 +134,8 @@ class LimitTest {
 
   /**
    * 150 MB sent without a Content-Length, through each read that has no size of its own: SOAR
-   * Action's file read and JSON read (the kit's reading), SOAR Messages' download-file and SOAR
-   * Bot's reply file (this plugin's reading). Each is a result or a refusal in words, and the
+   * Action's file read and JSON read (the kit's reading), SOAR Messages' download-file, SOAR
+   * Bot's reply file and SOAR Request's JSON read (this plugin's reading). Each is a result or a refusal in words, and the
    * server stays up. Each runs in a JVM of its own, so an exit in one does not hide the others.
    */
   @Test
@@ -151,6 +151,11 @@ class LimitTest {
   @Test
   void aDownloadOf150MbWithNoLengthBySoarMessagesOn512MbIsTheFileOrWordsNeverAnExit() throws Exception {
     downloads512("messages", "a", "either", "150", "unknown-length");
+  }
+
+  @Test
+  void aJsonAnswerOf150MbWithNoLengthForSoarRequestOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
+    downloads512("request", "a", "either", "150", "unknown-length");
   }
 
   @Test

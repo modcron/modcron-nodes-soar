@@ -26,6 +26,8 @@ import tools.jackson.databind.node.ObjectNode;
  * <ul>
  *   <li>{@code messages}: SOAR Messages' download-file, a file of {@code mib} MB (by default 50
  *       MB, the most a download once was).
+ *   <li>{@code request}: SOAR Request's GET, answered with a JSON object of {@code mib} MB (one
+ *       long text): the older nodes' JSON read. A result is the parsed answer, whole.
  *   <li>{@code bot}: SOAR Bot's ask with download attachments on; the bot's reply has one file of
  *       each size in {@code mib} (comma-separated, MB).
  * </ul>
@@ -68,6 +70,23 @@ public final class DownloadsAtTheLimit {
     }
   }
 
+  /** A JSON object {"pad": "xxx…"} of {@code length} bytes, a chunk at a time. */
+  static void bigJson(HttpExchange ex, long length) throws IOException {
+    ex.getResponseHeaders().add("Content-Type", "application/json");
+    ex.sendResponseHeaders(200, unknownLength ? 0 : length);
+    byte[] chunk = new byte[64 * 1024];
+    java.util.Arrays.fill(chunk, (byte) 'x');
+    try (OutputStream out = ex.getResponseBody()) {
+      out.write("{\"pad\":\"".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+      for (long sent = 10; sent < length; sent += chunk.length) {
+        out.write(chunk, 0, (int) Math.min(chunk.length, length - sent));
+      }
+      out.write("\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    } catch (IOException given) {
+      // the node gave the answer up (refused in words)
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     ServerJvm.requireImageCollector();
     String mode = args[0];
@@ -100,6 +119,9 @@ public final class DownloadsAtTheLimit {
             }
             await(all);
             file(ex, sizes.getFirst());
+          } else if (path.equals("/api/big")) {
+            await(all);
+            bigJson(ex, sizes.getFirst());
           } else if (!("Bearer " + CALLER_KEY).equals(bearer)) {
             json(ex, 401, "{\"ok\":false,\"error\":\"invalid key\"}");
           } else if (method.equals("GET") && path.equals(SoarBot.API + "/messages")) {
@@ -143,6 +165,7 @@ public final class DownloadsAtTheLimit {
         new SmallServerWithSecrets(
             SoarMessages.class,
             SoarBot.class,
+            SoarRequest.class,
             SoarService.class,
             TwoBotsAtTheLimit.Once.class,
             AttachmentsAtTheLimit.Words.class)) {
@@ -154,8 +177,10 @@ public final class DownloadsAtTheLimit {
       for (String n : nodes) {
         server.node(
             n,
-            mode.equals("messages") ? "soar-messages" : "soar-bot",
-            mode.equals("messages")
+            mode.equals("messages") ? "soar-messages" : mode.equals("request") ? "soar-request" : "soar-bot",
+            mode.equals("request")
+                ? Map.of("service", "soar", "method", "GET", "path", "/api/big")
+                : mode.equals("messages")
                 ? Map.of(
                     "service", "soar", "operation", "download-file", "group", "demo-group",
                     "fileId", "f-" + n, "secret", "hook", "name", "file-" + n + ".bin")
@@ -175,6 +200,12 @@ public final class DownloadsAtTheLimit {
         if (p.has("refused")) {
           System.out.println("Refused in words: " + p.path("refused").asString());
           words++;
+        } else if (mode.equals("request")) {
+          int got = p.path("body").path("pad").asString("").length();
+          System.out.println("A result: status " + p.path("status") + ", pad of " + got);
+          if (got == whole - 10) {
+            results++;
+          }
         } else {
           long size = a.attachments().values().stream().mapToLong(Long::longValue).sum();
           System.out.println("A result: attachments " + a.attachments());
