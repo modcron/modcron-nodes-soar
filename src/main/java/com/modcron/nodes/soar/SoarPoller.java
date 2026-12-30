@@ -460,7 +460,7 @@ final class SoarPoller {
               + service
               + " is still being refused; the trigger tries again every "
               + ReleasedSpan.words(every)
-              + ". Correct the table key. ("
+              + ". Correct the table key in Settings \u203a Secrets. ("
               + what
               + ")";
       host.alarm(alarm);
@@ -495,8 +495,8 @@ final class SoarPoller {
     String text =
         "SOAR refused the table key "
             + refusals
-            + " times, so this node has stopped polling. Correct the key; it then goes on by"
-            + " itself. If the key is right, reset the node.";
+            + " times, so the trigger has stopped polling. Correct the table key in Settings"
+            + " \u203a Secrets: the trigger then goes on by itself. If the key is right, reset the node.";
     host.alarm(text);
     host.log().error(text, cause);
   }

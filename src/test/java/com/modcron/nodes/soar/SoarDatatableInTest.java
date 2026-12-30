@@ -807,8 +807,8 @@ class SoarDatatableInTest extends SoarTestBase {
         .isEqualTo(
             "SOAR refused the table key "
                 + at.size()
-                + " times, so this node has stopped polling. Correct the key; it then goes on by"
-                + " itself. If the key is right, reset the node.")
+                + " times, so the trigger has stopped polling. Correct the table key in Settings"
+                + " \u203a Secrets: the trigger then goes on by itself. If the key is right, reset the node.")
         .hasSizeLessThan(200);
     assertThat(h.failures).isEmpty();
   }
@@ -820,7 +820,7 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(h.alarm)
         .startsWith(
             "The sign-in at soar is still being refused; the trigger tries again every 150"
-                + " seconds. Correct the table key.");
+                + " seconds. Correct the table key in Settings \u203a Secrets.");
     assertThat(h.logLines).filteredOn(l -> l.startsWith("warn: The sign-in at soar")).hasSize(1);
     failure = null;
     tick(h);
