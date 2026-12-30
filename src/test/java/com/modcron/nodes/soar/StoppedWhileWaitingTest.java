@@ -192,7 +192,7 @@ class StoppedWhileWaitingTest {
         return other.get();
       }
       ObjectNode sent = say("to-bot", s.body().path("text").asString());
-      return Reply.ok("{\"seq\":" + sent.path("seq") + ",\"messageId\":\"m-1\",\"botState\":\"running\",\"timedOut\":true,\"replies\":[]}");
+      return Reply.ok("{\"seq\":" + sent.path("seq") + ",\"messageId\":\"m-1\",\"botState\":\"starting\",\"note\":\"The bot is being started\",\"timedOut\":true,\"replies\":[]}");
     });
     soar.on("GET", ".*/messages", this::read);
     usable = true;
@@ -244,7 +244,8 @@ class StoppedWhileWaitingTest {
     return new TestServices()
         .service("soar", new SoarService(base))
         .service("other", new SoarService(soar.base()))
-        .service("integration", new SoarIntegrationService(base, usable ? "KEY-1" : null));
+        .service("integration", new SoarIntegrationService(base, usable ? "KEY-1" : null))
+        .service("integration2", new SoarIntegrationService(base, "KEY-2"));
   }
 
   private Engine server() {
@@ -380,6 +381,10 @@ class StoppedWhileWaitingTest {
     assertThat(firstReply(out).asString()).isEqualTo("Order 17 left today");
     assertThat(out.payload().path("seq").asLong()).isEqualTo(1);
     assertThat(out.payload().path("messageId").asString()).isEqualTo("m-1");
+    assertThat(out.payload().path("note").asString()).as("of SOAR's first answer").isEqualTo("The bot is being started");
+    if (node.equals("bot")) {
+      assertThat(out.payload().path("botState").asString()).isEqualTo("starting"); // the other node reads it anew
+    }
     assertThat(sends()).as("sent once").isEqualTo(1);
     assertThat(nothingKept()).isTrue();
   }
@@ -457,6 +462,82 @@ class StoppedWhileWaitingTest {
   }
 
   @Test
+  void anotherIntegrationServiceIsNotReadForTheReplyAndNothingIsSentAgain() throws Exception {
+    use("integration");
+    deploy(INTEGRATION);
+    send();
+    awaitTheWait();
+    deploy(INTEGRATION.replace("'integration'", "'integration2'"));
+    Message err = seen("err").poll(30, TimeUnit.SECONDS);
+    assertThat(err).as("sent on: " + seen("got")).isNotNull();
+    assertThat(err.error().what()).startsWith("The message was sent to the bot (seq 1) before this node was stopped");
+    assertThat(sends()).isEqualTo(1);
+  }
+
+  @Test
+  void anotherBotOrSenderAfterTheStopStillReadsTheConversationTheMessageWasSentIn() throws Exception {
+    use("integration");
+    deploy(INTEGRATION);
+    send();
+    awaitTheWait();
+    WAITING.clear();
+    int before = soar.seen.size();
+    deploy(INTEGRATION.replace("demo-bot", "another-bot").replace("'ada'", "'grace'"));
+    awaitTheWait();
+    say("from-bot", "yes");
+    assertThat(firstReply(seen("got").poll(30, TimeUnit.SECONDS)).asString()).isEqualTo("yes");
+    assertThat(soar.seen.subList(before, soar.seen.size()))
+        .isNotEmpty()
+        .allMatch(q -> q.path().contains("/bots/demo-bot/") && "ada".equals(q.params().get("sender")));
+    assertThat(sends()).isEqualTo(1);
+  }
+
+  @Test
+  void aWaitThatRunsIntoItsLimitWithoutAStopMakesNoFurtherRead() throws Exception {
+    use("integration");
+    deploy(INTEGRATION);
+    send();
+    awaitTheWait();
+    int reads = soar.requests("GET", ".*/messages").size();
+    clock.pass(Duration.ofHours(1));
+    Message out = seen("got").poll(30, TimeUnit.SECONDS);
+    assertThat(out).as("error output: " + seen("err")).isNotNull();
+    assertThat(out.payload().path("timedOut").asBoolean()).isTrue();
+    assertThat(soar.requests("GET", ".*/messages")).hasSize(reads);
+  }
+
+  @Test
+  void aPreviewKeepsNothing() throws Exception {
+    try (NodeHarness h =
+        NodeHarness.of(SoarIntegrationBot.class)
+            .config(Map.of("service", "integration", "bot", "demo-bot", "sender", "ada", "text", "hello", "waitSeconds", 600))
+            .service("integration", new SoarIntegrationService(soar.base(), "KEY-1"))
+            .simulating(true)
+            .start()) {
+      h.send("{}");
+      assertThat(h.next("out").payload().path("simulated").asBoolean()).isTrue();
+      assertThat(h.context(Context.Level.NODE)).isEmpty();
+    }
+    nextRead = null;
+    try (NodeHarness h =
+        NodeHarness.of(SoarBot.class)
+            .config(Map.of("service", "soar", "callerKey", "key", "operation", "ask", "text", "hello", "timeLimit", 4))
+            .service("soar", new SoarService(soar.base()))
+            .secret("key", "KEY-1")
+            .simulating(true)
+            .start()) {
+      h.send("{}");
+      long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (conversation.isEmpty() && System.nanoTime() < end) {
+        Thread.sleep(5);
+      }
+      say("from-bot", "yes");
+      h.next("out");
+      assertThat(h.context(Context.Level.NODE).keySet()).noneMatch(k -> k.startsWith(SentMessage.KEY));
+    }
+  }
+
+  @Test
   void anotherOperationAfterTheStopStillEndsTheWait() throws Exception {
     use("bot");
     deploy(BOT);
@@ -471,14 +552,14 @@ class StoppedWhileWaitingTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"ask", "send"})
-  void aStopInTheLookForAMessageWhoseAnswerWasLostDoesNotSendItAgain(String operation) throws Exception {
+  @CsvSource({"ask,502", "send,502", "ask,dropped", "send,dropped"})
+  void aStopInTheLookForAMessageWhoseAnswerWasLostDoesNotSendItAgain(String operation, String lost) throws Exception {
     use("bot");
     say("to-bot", "Where is order 17?"); // the same words from before: not to be taken for ours
     nextSend = () -> {
       say("to-bot", "Where is order 17?"); // stored, but the answer is a gateway's
       nextRead = () -> new Reply(429, new byte[0], Map.of("Retry-After", "50"));
-      return Reply.empty(502);
+      return lost.equals("502") ? Reply.empty(502) : Reply.drop();
     };
     deploy(BOT.replace("'ask'", "'" + operation + "'"));
     send();
