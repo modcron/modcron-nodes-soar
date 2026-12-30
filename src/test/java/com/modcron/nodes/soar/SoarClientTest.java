@@ -360,7 +360,7 @@ class SoarClientTest extends SoarTestBase {
    * may decode %3b before the server cuts the parameters, and some servers cut at a : as well.
    */
   @Test
-  void aDotSegmentWithAnEncodedSemicolonOrAColonCannotLeaveTheBasePath() {
+  void aDotSegmentWithAnEncodedSemicolonOrAColonCannotLeaveTheBasePath() throws Exception {
     var c =
         new SoarClient(TestHttp.plain(), "https://soar.example/soar", java.time.Duration.ofSeconds(5), 1, w -> {});
     for (String path :
@@ -449,7 +449,7 @@ class SoarClientTest extends SoarTestBase {
    * its answer as before, uncounted, so nothing done is refused.
    */
   @Test
-  void noRoomForAnAnswerRefusesAReadButNotAWrite() {
+  void noRoomForAnAnswerRefusesAReadButNotAWrite() throws Exception {
     soar.on("GET", "/x", ok("{\"a\":1}"));
     soar.on("POST", "/x", ok("{\"a\":1}"));
     var memory = new Counted();
