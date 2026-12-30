@@ -624,10 +624,8 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
       }
       int status = r.status();
       if (status >= 200 && status < 300) {
-        try (r) {
+        try {
           return new Posted(r.json(), null);
-        } catch (com.modcron.node.Overloaded e) {
-          throw SoarClient.noRoomToParse("POST", e);
         } catch (RuntimeException e) {
           throw SoarClient.notJson(e);
         }

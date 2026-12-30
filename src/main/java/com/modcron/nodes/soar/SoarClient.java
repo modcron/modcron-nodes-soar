@@ -30,13 +30,10 @@ import tools.jackson.databind.node.ObjectNode;
 final class SoarClient {
   static final JsonMapper JSON = Json.MAPPER;
 
-  /**
-   * The most bytes of a JSON answer that are read; within it, the answer and the JSON parsed from
-   * it are read into working memory reserved for them first (see {@link Downloads}).
-   */
+  /** The most bytes of a JSON answer that are read. */
   static final long MAX_ANSWER_BYTES = 10L * 1024 * 1024;
 
-  /** The most bytes of a file that are read, into working memory reserved for it first. */
+  /** The most bytes of a file that are read. */
   static final long MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024;
 
   /** The most seconds one wait for a throttled call may take. */
@@ -48,37 +45,12 @@ final class SoarClient {
   }
 
   /** A raw answer. */
-  record Raw(int status, Map<String, String> headers, byte[] body, Downloads room)
-      implements AutoCloseable {
-    Raw(int status, Map<String, String> headers, byte[] body) {
-      this(status, headers, body, null);
-    }
-
-    /**
-     * The body parsed as JSON, the room for the tree reserved first beside the body's.
-     *
-     * @throws com.modcron.node.Overloaded in the server's words if there is no room for it
-     */
+  record Raw(int status, Map<String, String> headers, byte[] body) {
     JsonNode json() {
       if (body.length == 0) {
         return JSON.createObjectNode();
       }
-      if (room != null) {
-        try {
-          room.parsing(body.length);
-        } catch (NodeError e) {
-          throw new com.modcron.node.Overloaded(e.getMessage());
-        }
-      }
       return JSON.readTree(body);
-    }
-
-    /** Gives back the room held for the body and its tree. */
-    @Override
-    public void close() {
-      if (room != null) {
-        room.close();
-      }
     }
   }
 
@@ -88,27 +60,14 @@ final class SoarClient {
   private final Duration timeout;
   private final int maxTries;
   private final Sleeper sleeper;
-  private final com.modcron.node.NodeMemory memory;
 
-  /** Over {@code http}: the server's outbound path (see {@link Http}); nothing is counted. */
+  /** Over {@code http}: the server's outbound path (see {@link Http}). */
   SoarClient(HttpClient http, String base, Duration timeout, int maxTries, Sleeper sleeper) {
-    this(http, base, timeout, maxTries, sleeper, com.modcron.node.NodeMemory.UNCOUNTED);
-  }
-
-  /** As above, its answers read under the node's working memory, {@code memory}. */
-  SoarClient(
-      HttpClient http,
-      String base,
-      Duration timeout,
-      int maxTries,
-      Sleeper sleeper,
-      com.modcron.node.NodeMemory memory) {
     this.http = http;
     this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
     this.timeout = timeout;
     this.maxTries = maxTries;
     this.sleeper = sleeper;
-    this.memory = memory;
   }
 
   /** Any call with a JSON body; the answer's JSON, or an empty object when there is none. */
@@ -130,7 +89,7 @@ final class SoarClient {
       boolean repeatable)
       throws SoarException, NodeError {
     byte[] bytes = body == null ? null : JSON.writeValueAsBytes(body);
-    try (Raw raw =
+    Raw raw =
         raw(
             method,
             path,
@@ -139,25 +98,12 @@ final class SoarClient {
             body == null ? null : "application/json",
             bearer,
             MAX_ANSWER_BYTES,
-            repeatable)) {
+            repeatable);
+    try {
       return raw.json();
-    } catch (com.modcron.node.Overloaded e) {
-      throw noRoomToParse(method, e);
     } catch (RuntimeException e) {
       throw notJson(e);
     }
-  }
-
-  /**
-   * No room to parse an answer that was read: refused in the server's words, and, once a call that
-   * is not safe to repeat was sent, said to be maybe carried out (not "try later").
-   */
-  static RuntimeException noRoomToParse(String method, com.modcron.node.Overloaded e)
-      throws NodeError {
-    if (idempotent(method)) {
-      return e;
-    }
-    throw new NodeError("No working memory to read SOAR's answer now: " + e.getMessage() + NOT_REPEATED);
   }
 
   /** What a SOAR answer that cannot be read is told as: too deep, or not JSON. */
@@ -415,13 +361,12 @@ final class SoarClient {
     checkAddress(url);
     HttpResponse<java.io.InputStream> response;
     byte[] data;
-    Downloads room = null;
     try {
       HttpRequest.Builder b =
           HttpRequest.newBuilder(URI.create(url))
               .timeout(limit)
-              // A download takes the file's own type; everything else is JSON.
-              .header("Accept", into != null ? "*/*" : "application/json");
+              // A download (the larger limit) takes the file's own type; everything else is JSON.
+              .header("Accept", maxBytes > MAX_ANSWER_BYTES ? "*/*" : "application/json");
       if (bearer != null) {
         b.header("Authorization", "Bearer " + bearer);
       }
@@ -435,37 +380,18 @@ final class SoarClient {
               : HttpRequest.BodyPublishers.ofByteArray(body));
       response = http.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
       int status = response.statusCode();
-      long length = response.headers().firstValueAsLong("content-length").orElse(-1);
-      if (status < 200 || status >= 300) {
-        // SOAR's error answer, never a file: read as a JSON answer is, not counted.
-        data = read(response.body(), MAX_ANSWER_BYTES);
-      } else if (into != null) {
+      if (into == null) {
+        data = read(response.body(), maxBytes);
+      } else if (status >= 200 && status < 300) {
         // A file: room for it is reserved before it is read, and it is read into that room.
         try (java.io.InputStream in = response.body()) {
-          data = into.read(in, length, maxBytes, limit);
+          data = into.read(in, response.headers().firstValueAsLong("content-length").orElse(-1),
+              maxBytes, limit);
         }
-      } else if (!idempotent(method)) {
-        // The answer to a write is read as before, not counted: it is sent already, and a
-        // refusal for want of room now would refuse what was done.
-        data = read(response.body(), maxBytes);
       } else {
-        // JSON: read into room reserved for it, kept with the answer until it is parsed.
-        room = new Downloads(memory, false);
-        try (java.io.InputStream in = response.body()) {
-          data = room.read(in, length, maxBytes, limit);
-        } catch (IOException | RuntimeException | NodeError e) {
-          room.close();
-          throw e;
-        }
+        // SOAR's error answer, never a file: read as a JSON answer is.
+        data = read(response.body(), MAX_ANSWER_BYTES);
       }
-    } catch (com.modcron.node.Overloaded e) {
-      if (!idempotent(method)) {
-        // Sent: no room to read the answer is not "try later", which would send it again.
-        throw new NodeError("No working memory to read SOAR's answer now: " + e.getMessage() + NOT_REPEATED);
-      }
-      throw e;
-    } catch (NodeError e) {
-      throw idempotent(method) ? e : new NodeError(e.getMessage() + NOT_REPEATED);
     } catch (IllegalArgumentException e) {
       throw new NodeError("The SOAR address or path is not valid");
     } catch (java.net.http.HttpConnectTimeoutException e) {
@@ -492,7 +418,7 @@ final class SoarClient {
     }
     Map<String, String> h = new LinkedHashMap<>();
     response.headers().map().forEach((k, v) -> h.put(k.toLowerCase(), String.join(", ", v)));
-    return new Raw(response.statusCode(), h, data, room);
+    return new Raw(response.statusCode(), h, data);
   }
 
   /** Whether the connection was never made (so nothing of the request was sent). */
@@ -512,7 +438,7 @@ final class SoarClient {
     try (in) {
       byte[] data = in.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, limit + 1));
       if (data.length > limit) {
-        throw new NodeError("The answer is larger than " + Downloads.megabytes(limit));
+        throw new NodeError("The answer is larger than " + limit / (1024 * 1024) + " MB");
       }
       return data;
     }
