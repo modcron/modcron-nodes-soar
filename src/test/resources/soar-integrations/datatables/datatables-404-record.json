@@ -1,7 +1,7 @@
 {
   "request": {
     "method": "GET",
-    "path": "/api/integrations/v1/datatables/orders/records/9999",
+    "path": "/api/integrations/v1/datatables/orders/records/9",
     "headers": {
       "Authorization": "Bearer mck_…"
     }
@@ -13,7 +13,7 @@
     },
     "body": {
       "ok": false,
-      "error": "no record #9999 in 'orders'"
+      "error": "no record #9 in 'orders'"
     }
   }
 }

@@ -25,7 +25,7 @@
           "messageId": "m64",
           "direction": "from-bot",
           "from": "demo-bot",
-          "text": "Build #412 passed: 1 284 tests green, 0 flaky. Nothing to do on your side.",
+          "text": "Build 412 passed: 1 284 tests green, 0 flaky. Nothing to do on your side.",
           "sentAt": "2026-12-08T02:12:32.112Z",
           "attachments": []
         }

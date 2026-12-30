@@ -277,9 +277,9 @@ class SoarIntegrationDatatableTest {
   @Test
   void noSuchRecordIsSaidInSoarsWords() {
     route("datatables-404-record");
-    start(Map.of("operation", "read", "table", "orders", "record", "9999"));
+    start(Map.of("operation", "read", "table", "orders", "record", "9"));
     h.send("{}");
-    assertThat(h.nextError().error().what()).contains("no record #9999 in 'orders'");
+    assertThat(h.nextError().error().what()).contains("no record #9 in 'orders'");
   }
 
   @Test
