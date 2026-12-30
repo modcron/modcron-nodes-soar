@@ -17,11 +17,12 @@ import tools.jackson.databind.node.ObjectNode;
  * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
  * server: SOAR Action nodes each run a read at once, in a real engine with working memory sized as
  * a server sizes it ({@link SmallServer}). {@code list}: {@code instance.list-bots}, answered with
- * the recorded bot list made just under the read's 2 MB cap; {@code file}: {@code instance.file},
- * answered with a file of 19 MiB (just under SOAR's 20 MB), written a chunk at a time. The
- * stand-in SOAR holds the reads until all have arrived, so they are read at once.
+ * the recorded bot list made just under {@link #LIST_BYTES}; {@code file}: {@code instance.file},
+ * answered with a file of 19 MiB, written a chunk at a time. The stand-in SOAR holds the reads
+ * until all have arrived, so they are read at once.
  *
- * {@code file-over}: a file of 21 MiB, over SOAR's 20 MB, which must be refused in words.
+ * {@code file-over}: a file of 21 MiB, over the 20 MB this node once took at most: a result or a
+ * refusal in words, as any other read.
  *
  * <p>Arguments: {@code <list|file|file-over> <nodes, comma-separated> <must deliver: true|false>}. Prints
  * what arrived; exits 0 when every node ended in a result or a refusal in words, and (with must
@@ -32,7 +33,13 @@ public final class ReadsAtTheLimit {
 
   static final int FILE_MIB = 19;
 
-  /** The recorded bot list, its bots repeated until it is just under the read's answer cap. */
+  /** How large the bot list is made: 2 MB, the most a read's answer once was. */
+  static final long LIST_BYTES = 2L * 1024 * 1024;
+
+  /** The size of the file over 20 MB. */
+  static final long OVER_BYTES = 21L << 20;
+
+  /** The recorded bot list, its bots repeated until it is just under {@link #LIST_BYTES}. */
   static byte[] bigList() {
     ObjectNode a = (ObjectNode) Recorded.body("list-bots").deepCopy();
     ArrayNode recorded = (ArrayNode) a.path("bots");
@@ -44,7 +51,7 @@ public final class ReadsAtTheLimit {
       bots.add(b);
       n++;
       if (n % 500 == 0
-          && FakeSoar.J.writeValueAsBytes(a).length > SoarIntegrationAction.READ_ANSWER_CAP - 300_000) {
+          && FakeSoar.J.writeValueAsBytes(a).length > LIST_BYTES - 300_000) {
         return FakeSoar.J.writeValueAsBytes(a);
       }
     }
@@ -58,7 +65,7 @@ public final class ReadsAtTheLimit {
     byte[] capabilities = Recorded.bytes("capabilities.json");
     // The file is written a chunk at a time, never held whole: the stand-in shares the heap.
     byte[] list = file ? null : bigList();
-    long length = over ? Integration.MAX_FILE + (1 << 20) : file ? (long) FILE_MIB << 20 : list.length;
+    long length = over ? OVER_BYTES : file ? (long) FILE_MIB << 20 : list.length;
     System.out.println(
         "Heap: " + (Runtime.getRuntime().maxMemory() >> 20) + " MB; " + nodes.size() + " x "
             + length + " bytes (" + args[0] + ")");
@@ -147,9 +154,6 @@ public final class ReadsAtTheLimit {
         }
       }
       ok = arrived && results + words == nodes.size();
-      if (over) {
-        ok &= words == nodes.size(); // over SOAR's 20 MB: refused in words, never kept
-      }
       if (mustDeliver) {
         ok &= results == nodes.size();
       }

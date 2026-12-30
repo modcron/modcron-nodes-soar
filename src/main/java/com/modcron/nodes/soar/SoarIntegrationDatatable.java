@@ -68,8 +68,11 @@ public class SoarIntegrationDatatable implements ProcessNode<SoarIntegrationData
   /** SOAR's limit for one insert. */
   static final int MAX_INSERT = 500;
 
-  /** The most bytes of SOAR's answer: as for SOAR Action's reads. */
-  static final long ANSWER_CAP = SoarIntegrationAction.READ_ANSWER_CAP;
+  /**
+   * The most bytes of SOAR's answer to a write, reserved before it is sent: SOAR takes at most 2 MB
+   * of records in one call and answers with what it wrote.
+   */
+  static final long WRITE_ANSWER_CAP = 2L * 1024 * 1024;
 
   static final Duration TIMEOUT = Duration.ofSeconds(30);
 
@@ -509,7 +512,7 @@ public class SoarIntegrationDatatable implements ProcessNode<SoarIntegrationData
   /** A read: asked again after an outage, as reading twice changes nothing. */
   private static JsonNode read(Request req, NodeHost<Config> host, SoarIntegrationService s)
       throws NodeError {
-    try (KitHttp http = Integration.reader(host, s, TIMEOUT, ANSWER_CAP)) {
+    try (KitHttp http = Integration.reader(host, s, TIMEOUT)) {
       KitRequest get = KitRequest.get(req.path());
       req.query().forEach(get::query);
       try (KitAnswer a = http.send(get)) {
@@ -521,7 +524,7 @@ public class SoarIntegrationDatatable implements ProcessNode<SoarIntegrationData
   /** A write: its answer's memory reserved first, never sent again once it may have reached SOAR. */
   private static JsonNode write(Request req, NodeHost<Config> host, SoarIntegrationService s)
       throws NodeError {
-    try (Integration.Prepaid answer = Integration.prepay(host, ANSWER_CAP);
+    try (Integration.Prepaid answer = Integration.prepay(host, WRITE_ANSWER_CAP);
         KitHttp http = Integration.client(host, s, TIMEOUT, 5, answer)) {
       KitRequest call = KitRequest.method(req.method(), req.path());
       req.query().forEach(call::query);

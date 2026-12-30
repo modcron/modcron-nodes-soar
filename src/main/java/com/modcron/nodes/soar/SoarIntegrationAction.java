@@ -50,8 +50,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " every group with its mode and members), bot.messages (Read a bot conversation:"
             + " the messages of a sender's conversation with a bot; with a wait SOAR holds it up to"
             + " 120 s, and the node waits 30 s longer) and instance.file (Download a"
-            + " file: the file comes as an attachment of the message, up to SOAR's 20 MB; a larger"
-            + " one is refused in words). A capability a later SOAR"
+            + " file: the file comes as an attachment of the message; one the server has no working"
+            + " memory for is refused in words). A capability a later SOAR"
             + " adds can be typed in by its id; one that SOAR does not list for this integration"
             + " is refused, by name. Writes SOAR's answer, such as {ok, action, bot, state},"
             + " {ok, action, paused} or {ok, bots}, to the result path. A read may be asked again"
@@ -76,13 +76,6 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
 
   /** Legacy text parameters: a value params never has, so their field is never shown. */
   static final String LEGACY_HIDDEN = "(earlier text form)";
-
-  /**
-   * The most bytes of SOAR's JSON answer to a read: 2 MB, so that a server with little memory
-   * can read and parse an answer at the cap; it is charged 13 times its length, and a 4 MB
-   * answer was more than such a server gives one node.
-   */
-  static final long READ_ANSWER_CAP = 2L * 1024 * 1024;
 
   /** The methods a capability may have; any other is refused in words. */
   static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
@@ -346,7 +339,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
       NodeHost<Config> host,
       SoarIntegrationService s)
       throws NodeError {
-    try (KitHttp http = Integration.reader(host, s, req.timeout(), READ_ANSWER_CAP)) {
+    try (KitHttp http = Integration.reader(host, s, req.timeout())) {
       KitRequest get = KitRequest.get(req.path());
       req.query().forEach(get::query);
       if (file) {
@@ -360,7 +353,6 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
           p.put("file", name);
           p.put("mimeType", type.isEmpty() ? null : type);
           p.put("size", a.size());
-          // Over SOAR's 20 MB file limit the kit refuses it in words before keeping it.
           return Outputs.to("out", Support.write(a.attachTo(in, name), c.resultPath(), p));
         }
         JsonNode j = Integration.json(a);
@@ -372,7 +364,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
   }
 
   /**
-   * Sends a read; a JSON answer over {@link #READ_ANSWER_CAP} is refused in the kit's words and the
+   * Sends a read; a JSON answer too large to be held at all is refused in the kit's words and the
    * way out: a smaller page where SOAR offers one ({@code limit}), else that it offers none.
    */
   private static KitAnswer send(KitHttp http, KitRequest get, boolean file, JsonNode cap)
@@ -387,7 +379,7 @@ public class SoarIntegrationAction implements ProcessNode<SoarIntegrationAction.
     }
   }
 
-  /** How to get a read's answer under the cap: a smaller page, if SOAR offers one. */
+  /** How to ask for a smaller answer: a smaller page, if SOAR offers one. */
   static String smallerPage(JsonNode cap) {
     for (JsonNode p : cap.path("params")) {
       if (p.path("name").asString("").equals("limit")

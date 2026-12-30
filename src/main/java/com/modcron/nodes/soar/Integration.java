@@ -148,16 +148,17 @@ final class Integration {
       int maxTries,
       Prepaid prepaid)
       throws NodeError {
-    return client(host, s, timeout, maxTries, prepaid, 0);
+    return client(host, s, timeout, maxTries, prepaid, false);
   }
 
   /**
-   * A client for a read ({@code GET}) whose answer is read under the node's working memory: JSON up
-   * to {@code answerCap} bytes, a file up to SOAR's 20 MB.
+   * A client for a read ({@code GET}) whose answer, JSON or a file, is read under the node's
+   * working memory, as large as SOAR sends it: one there is no room for is refused in the server's
+   * words.
    */
-  static KitHttp reader(NodeHost<?> host, SoarIntegrationService s, Duration timeout, long answerCap)
+  static KitHttp reader(NodeHost<?> host, SoarIntegrationService s, Duration timeout)
       throws NodeError {
-    return client(host, s, timeout, 5, null, answerCap);
+    return client(host, s, timeout, 5, null, true);
   }
 
   private static KitHttp client(
@@ -166,15 +167,15 @@ final class Integration {
       Duration timeout,
       int maxTries,
       Prepaid prepaid,
-      long answerCap)
+      boolean read)
       throws NodeError {
     String key = s.key().strip();
     try {
       KitHttp.Builder b = KitHttp.of(host, base(s.url()), TlsTrust.VERIFIED);
       if (prepaid != null) {
         b.memory(prepaid).answerCap(prepaid.answerCap);
-      } else if (answerCap > 0) {
-        b.answerCap(answerCap).attachmentCap(MAX_FILE);
+      } else if (read) {
+        b.attachmentCap(KitHttp.NO_ANSWER_CAP);
       }
       return b.service(SOAR)
           .timeout(timeout)

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
  * one 19 MiB file (just under SOAR's 20 MB), delivered as a result (the files sent leave the
  * result) and kept on the result, two of 19 MiB at once and two of 8 MiB at once, each a result or a refusal
  * in words, never an exit, and one 8 MiB file delivered as a result; and SOAR Action's reads: a
- * bot list just under the read's 2 MB cap and a file just under SOAR's 20 MB, one alone delivered as a result, two
+ * bot list of 2 MB and a file of 19 MiB, one alone delivered as a result, two
  * at once each a result or a refusal in words, never an exit. And the downloads that become
  * attachments (SOAR Messages' download-file, SOAR Bot's reply files): a file of the 50 MB a download
  * may be, alone and two at once, ends in the file or in words, never an exit; the reply files of one
@@ -151,14 +151,14 @@ class LimitTest {
   }
 
   @Test
-  void aFileReadOverSoarsLimitOn512MbIsRefusedInWords() throws Exception {
+  void aFileReadOver20MbOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
     reads512("file-over", "a", "false");
   }
 
   /** The smaller-server case: best effort. */
   @Tag("below-floor")
   @Test
-  void aFileReadOverSoarsLimitOnA128MbHeapIsRefusedInWords() throws Exception {
+  void aFileReadOver20MbOnA128MbHeapIsAResultOrWordsNeverAnExit() throws Exception {
     reads("file-over", "a", "false");
   }
 

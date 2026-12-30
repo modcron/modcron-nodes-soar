@@ -47,6 +47,7 @@ class KeepsTryingTest {
     EventStream.unknownWaitFirst = Duration.ofSeconds(55);
     EventReader.testWait = null;
     EventReader.missedShown = Duration.ofMinutes(1);
+    TestHost.refuseReservationsOver = Long.MAX_VALUE;
     await(() -> EventStream.running() == 0, "every stream ended");
   }
 
@@ -663,6 +664,8 @@ class KeepsTryingTest {
   /** More than one answer may hold is read in smaller pages, not given up as missed. */
   @Test
   void whatIsTooLargeForOneAnswerIsReadInSmallerPages() {
+    // No room for an answer of more than 1 MB: 30 messages of 100 KB come in shorter pages.
+    TestHost.refuseReservationsOver = 1 << 20;
     soar.group("g-9", "away");
     long from = soar.current();
     String large = "x".repeat(100_000);
@@ -673,6 +676,25 @@ class KeepsTryingTest {
     }
     long until = soar.current();
     var h = following(behindOnG9(until, from, from, until), "g-1", "g-9");
+    await(() -> h.emitted.size() == 30, "all of them");
+    quiet();
+    assertThat(texts(h)).isEqualTo(all);
+    assertThat(h.alarms).isEmpty();
+  }
+
+  /** The same for the shared poll: a page there is no room for is asked for again, shorter. */
+  @Test
+  void whatIsTooLargeForOneSharedPollIsReadInShorterPages() {
+    TestHost.refuseReservationsOver = 1 << 20;
+    soar.group("g-9", "away");
+    long from = soar.current();
+    String large = "x".repeat(100_000);
+    List<String> all = new ArrayList<>();
+    for (int i = 0; i < 30; i++) {
+      all.add(i + large);
+      soar.post("g-1", "anna", i + large);
+    }
+    var h = following(savedBy08(from), "g-1", "g-9");
     await(() -> h.emitted.size() == 30, "all of them");
     quiet();
     assertThat(texts(h)).isEqualTo(all);

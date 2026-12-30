@@ -1098,6 +1098,10 @@ abstract class EventReader implements EventStream.Member {
       } catch (NodeError e) {
         return later(entry, b, Trouble.of(e).wait(catchUpTries + 1, Trouble.retryAfter(e)));
       } catch (Overloaded e) {
+        if (limit > 1) {
+          limit = Math.max(1, limit / 2); // no room for a page this long: a shorter one may fit
+          continue;
+        }
         return putOff();
       }
       known(Set.of(entry));

@@ -165,6 +165,31 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   final Map<String, String> variables = new LinkedHashMap<>();
   final Map<String, Record> services = java.util.Collections.synchronizedMap(new LinkedHashMap<>());
 
+  /**
+   * Tests only: a reservation of working memory larger than this is refused, waited for or not,
+   * as by a server with no room for it; smaller ones, and growing a lease, are given (uncounted).
+   */
+  static volatile long refuseReservationsOver = Long.MAX_VALUE;
+
+  @Override
+  public com.modcron.node.NodeMemory memory() {
+    return new com.modcron.node.NodeMemory() {
+      @Override
+      public com.modcron.node.MemoryLease reserve(long bytes) {
+        if (bytes > refuseReservationsOver) {
+          throw new com.modcron.node.Overloaded(
+              "No working memory for " + bytes + " bytes now (the test's limit)");
+        }
+        return com.modcron.node.NodeMemory.UNCOUNTED.reserve(bytes);
+      }
+
+      @Override
+      public com.modcron.node.MemoryLease reserve(long bytes, Duration wait) {
+        return reserve(bytes);
+      }
+    };
+  }
+
   @SuppressWarnings("unchecked")
   public <S extends Record> S service(String name, Class<S> type) throws NodeError {
     Record r = services.get(name);
