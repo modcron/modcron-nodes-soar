@@ -190,10 +190,35 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
+    SentMessage sent = SentMessage.of(host, in); // whatever the node's settings are now, that has been sent
+    try {
+      Outputs out = handle(in, host, sent);
+      SentMessage.forget(host, in);
+      return out;
+    } catch (NodeError | com.modcron.node.Overloaded e) {
+      SentMessage.forget(host, in); // the message leaves by the error output
+      if (sent != null) {
+        throw sent.waitingFailed(sent.answer().path("bot").asString("the bot"), e);
+      }
+      throw e;
+    }
+    // anything else thrown (the engine ending a wait, a crash it may retry) keeps what was sent
+  }
+
+  private Outputs handle(Message in, NodeHost<Config> host, SentMessage sent) throws NodeError {
     Config c = host.config();
-    String bot = Support.required(c.bot(), in, "bot");
+    // a wait that was cut goes on in the conversation the message was sent to
+    String bot =
+        sent != null ? sent.answer().path("bot").asString("") : Support.required(c.bot(), in, "bot");
     String address = Support.blank(c.answerAs()) ? "" : Support.text(c.answerAs(), in).strip();
-    String sender = address.isEmpty() ? Support.text(c.sender(), in) : address;
+    String sender =
+        sent != null
+            ? sent.answer().path("sender").asString("")
+            : address.isEmpty() ? Support.text(c.sender(), in) : address;
+    String conversation = c.service() == null ? "" : c.service().strip();
+    if (sent != null) {
+      sent.stillIn(conversation);
+    }
     String text = Support.render(c.text(), in);
     int wait = waitOf(c);
     boolean first = FIRST.equals(c.until());
@@ -213,20 +238,25 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
       if (host.simulating()) {
         return Outputs.to("out", Support.write(in, c.resultPath(), preview(path, query, body, wait)));
       }
-      if (!address.isEmpty()) {
+      if (sent == null && !address.isEmpty()) {
         checkAddress(host, s, address);
       }
-      Instant deadline = host.now().plusSeconds(wait);
+      Instant began = sent != null ? sent.at() : host.now();
+      Instant deadline = began.plusSeconds(wait);
       try (KitHttp http = Integration.client(host, s, Duration.ofSeconds(hold).plus(MARGIN), 5)) {
         KitRequest post = KitRequest.post(path).body(body::open, body.length(), "application/json");
         query.forEach(post::query);
         JsonNode a;
-        try (Integration.Prepaid answer =
-                Integration.prepay(
-                    host, hold > 0 ? Integration.WAIT_ANSWER_CAP : Integration.SEND_ANSWER_CAP);
-            KitHttp poster =
-                Integration.client(host, s, Duration.ofSeconds(hold).plus(MARGIN), 5, answer)) {
-          a = Integration.post(poster, post);
+        if (sent != null) {
+          a = sent.answer();
+        } else {
+          try (Integration.Prepaid answer =
+                  Integration.prepay(
+                      host, hold > 0 ? Integration.WAIT_ANSWER_CAP : Integration.SEND_ANSWER_CAP);
+              KitHttp poster =
+                  Integration.client(host, s, Duration.ofSeconds(hold).plus(MARGIN), 5, answer)) {
+            a = Integration.post(poster, post);
+          }
         }
         ObjectNode result = Support.F.objectNode();
         if (!a.path("seq").isNumber()) {
@@ -248,12 +278,21 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
           replies.put(r.path("seq").asLong(), r);
         }
         boolean turnEnded = a.path("turnEnded").asBoolean(false);
-        boolean timedOut = wait > 0 && a.path("timedOut").asBoolean(false);
+        boolean timedOut = sent != null || wait > 0 && a.path("timedOut").asBoolean(false);
         String note = a.path("note").isString() ? a.path("note").asString() : null;
-        if (timedOut && wait > SOAR_WAIT && !stoppedBot(a)) {
+        if (sent != null || timedOut && wait > SOAR_WAIT && !stoppedBot(a)) {
+          if (sent == null) {
+            ObjectNode kept = Support.F.objectNode().put("bot", bot).put("sender", sender);
+            for (String name : List.of("seq", "messageId", "botState", "botBusy", "note")) {
+              if (a.has(name)) {
+                kept.set(name, a.get(name));
+              }
+            }
+            new SentMessage(conversation, seq, 0, kept, began).keep(host, in);
+          }
           Waited w;
           try {
-            w = keepWaiting(host, http, bot, sender, seq, first, deadline, replies, result);
+            w = keepWaiting(host, http, bot, sender, seq, first, deadline, sent != null, replies, result);
           } catch (NodeError | com.modcron.node.Overloaded e) {
             // The message is with SOAR: say so, so that nobody sends it again.
             throw new NodeError(
@@ -398,17 +437,19 @@ public class SoarIntegrationBot implements ProcessNode<SoarIntegrationBot.Config
       long seq,
       boolean first,
       Instant deadline,
+      boolean goesOn,
       TreeMap<Long, JsonNode> replies,
       ObjectNode result)
       throws NodeError {
     String path = "/bots/" + Integration.segment(bot) + "/messages";
     int quick = 0;
-    while (true) {
+    for (int reads = 0; ; reads++) {
       long left = Duration.between(host.now(), deadline).toSeconds();
-      if (left < 1) {
+      // after a stop past the deadline, what came meanwhile is still read once
+      if (left < 1 && (reads > 0 || !goesOn)) {
         return new Waited(true, false);
       }
-      int hold = (int) Math.min(SOAR_WAIT, left);
+      int hold = (int) Math.max(1, Math.min(SOAR_WAIT, left));
       KitRequest get =
           KitRequest.get(path)
               .query("sender", sender)

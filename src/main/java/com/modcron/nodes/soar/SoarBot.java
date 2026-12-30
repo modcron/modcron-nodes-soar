@@ -12,6 +12,7 @@ import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
+import com.modcron.node.Overloaded;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
 import java.io.ByteArrayOutputStream;
@@ -219,8 +220,27 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
+    SentMessage sent = SentMessage.of(host, in); // whatever the node's settings are now, that has been sent
+    try {
+      Outputs out = handle(in, host, sent);
+      SentMessage.forget(host, in);
+      return out;
+    } catch (NodeError | Overloaded e) {
+      SentMessage.forget(host, in); // the message leaves by the error output
+      if (sent != null) {
+        throw sent.waitingFailed("the bot", e);
+      }
+      throw e;
+    }
+    // anything else thrown (the engine ending a wait, a crash it may retry) keeps what was sent
+  }
+
+  private Outputs handle(Message in, NodeHost<Config> host, SentMessage sent) throws NodeError {
     Config c = host.config();
     String op = Support.blank(c.operation()) ? "ask" : c.operation();
+    if (sent != null && sent.stored()) {
+      op = "ask"; // only that operation waits for a reply
+    }
     if (!OPERATIONS.contains(op)) {
       throw new NodeError("Unknown operation: " + op);
     }
@@ -228,6 +248,9 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
     try {
       SoarClient s = SoarClients.of(host, c.service(), Duration.ofSeconds(SOAR_WAIT_SECONDS + 20));
       String cursorKey = CURSOR + c.service().strip() + ":" + c.callerKey().strip();
+      if (sent != null) {
+        sent.stillIn(cursorKey);
+      }
       return switch (op) {
         case "whoami" ->
             Outputs.to(
@@ -255,8 +278,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
         }
         case "send" -> {
           Outgoing o = outgoing(c, in);
-          long before = catchUp(host, s, key, cursorKey);
-          Posted p = post(s, key, o, 0, false, before);
+          Posted p = sendOnce(host, in, s, key, cursorKey, o, 0, false, sent);
           JsonNode m = p.answer() != null ? p.answer() : p.found();
           ObjectNode result = Support.F.objectNode();
           result.put("seq", m.path("seq").asLong());
@@ -264,7 +286,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
           remember(host, cursorKey, m.path("seq").asLong());
           yield Outputs.to("out", Support.write(in, c.resultPath(), result));
         }
-        default -> ask(c, in, host, s, key, cursorKey);
+        default -> ask(c, in, host, s, key, cursorKey, sent);
       };
     } catch (SoarException e) {
       throw scrub(Support.fail(e), key);
@@ -274,41 +296,101 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
   }
 
   private Outputs ask(
-      Config c, Message in, NodeHost<Config> host, SoarClient s, String key, String cursorKey)
+      Config c,
+      Message in,
+      NodeHost<Config> host,
+      SoarClient s,
+      String key,
+      String cursorKey,
+      SentMessage sent)
       throws NodeError, SoarException {
-    Outgoing o = outgoing(c, in);
     boolean first = "first".equals(c.waitFor());
     int limit =
         c.timeLimit() == null
             ? DEFAULT_TIME_LIMIT
             : Math.max(1, Math.min(MAX_TIME_LIMIT, c.timeLimit()));
     int quiet = c.quietSeconds() == null ? DEFAULT_QUIET : Math.max(0, c.quietSeconds());
-    Instant deadline = host.now().plusSeconds(limit);
-    long before = catchUp(host, s, key, cursorKey);
-
-    Posted p = post(s, key, o, Math.min(limit, SOAR_WAIT_SECONDS), first, before);
     TreeMap<Long, JsonNode> replies = new TreeMap<>();
-    long seq;
-    String messageId;
-    String botState = null;
-    String note = null;
-    boolean timedOut;
-    if (p.answer() != null) {
-      JsonNode a = p.answer();
-      seq = a.path("seq").asLong();
-      messageId = a.path("messageId").asString("");
-      botState = a.path("botState").isString() ? a.path("botState").asString() : null;
-      note = a.path("note").isString() ? a.path("note").asString() : null;
-      for (JsonNode r : a.path("replies")) {
-        replies.put(r.path("seq").asLong(), r);
+    boolean timedOut = true; // without SOAR's answer the replies are read from the conversation
+    SentMessage mine = sent;
+    if (mine == null || !mine.stored()) {
+      Instant began = host.now();
+      Posted p =
+          sendOnce(
+              host, in, s, key, cursorKey, outgoing(c, in), Math.min(limit, SOAR_WAIT_SECONDS), first, sent);
+      ObjectNode answer = Support.F.objectNode();
+      JsonNode a = p.answer() != null ? p.answer() : p.found();
+      answer.put("messageId", a.path("messageId").asString(""));
+      if (p.answer() != null) {
+        for (String name : List.of("botState", "note")) {
+          if (a.path(name).isString()) {
+            answer.set(name, a.get(name));
+          }
+        }
+        for (JsonNode r : a.path("replies")) {
+          replies.put(r.path("seq").asLong(), r);
+        }
+        timedOut = a.path("timedOut").asBoolean(false);
       }
-      timedOut = a.path("timedOut").asBoolean(false);
-    } else {
-      // The answer was lost but the message is stored: read the replies from the conversation.
-      seq = p.found().path("seq").asLong();
-      messageId = p.found().path("messageId").asString("");
-      timedOut = true;
+      mine = new SentMessage(cursorKey, a.path("seq").asLong(), 0, answer, began).keep(host, in);
     }
+    try {
+      return replied(c, in, host, s, key, cursorKey, mine, replies, timedOut, first, quiet, limit);
+    } catch (SoarException e) {
+      throw mine.waitingFailed("the bot", Support.fail(e));
+    } catch (NodeError | Overloaded e) {
+      throw mine.waitingFailed("the bot", e);
+    }
+  }
+
+  /**
+   * Sends the message, unless a stop cut the look for one whose answer was lost: that look is then
+   * made again first, from where the conversation ended before it was sent.
+   */
+  private static Posted sendOnce(
+      NodeHost<?> host,
+      Message in,
+      SoarClient s,
+      String key,
+      String cursorKey,
+      Outgoing o,
+      int wait,
+      boolean first,
+      SentMessage sent)
+      throws NodeError, SoarException {
+    if (sent != null) {
+      JsonNode found = look(s, key, o, sent.before(), "the node was stopped before it was read");
+      if (found != null) {
+        return new Posted(null, found);
+      }
+    }
+    long before = sent != null ? sent.before() : catchUp(host, s, key, cursorKey);
+    Runnable answerLost =
+        () -> new SentMessage(cursorKey, 0, before, Support.F.objectNode(), host.now()).keep(host, in);
+    return post(s, key, o, wait, first, before, answerLost);
+  }
+
+  /** Waits for the replies where they are not there yet, and writes the result. */
+  private static Outputs replied(
+      Config c,
+      Message in,
+      NodeHost<Config> host,
+      SoarClient s,
+      String key,
+      String cursorKey,
+      SentMessage mine,
+      TreeMap<Long, JsonNode> replies,
+      boolean timedOut,
+      boolean first,
+      int quiet,
+      int limit)
+      throws NodeError, SoarException {
+    long seq = mine.seq();
+    Instant deadline = mine.at().plusSeconds(limit);
+    JsonNode said = mine.answer();
+    String messageId = said.path("messageId").asString("");
+    String botState = said.path("botState").isString() ? said.path("botState").asString() : null;
+    String note = said.path("note").isString() ? said.path("note").asString() : null;
     long last = Math.max(seq, replies.isEmpty() ? seq : replies.lastKey());
     if (timedOut) {
       long[] cursor = {last};
@@ -584,7 +666,13 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
    * if our message is there it is not sent again; if not, it is.
    */
   private static Posted post(
-      SoarClient s, String key, Outgoing o, int wait, boolean first, long before)
+      SoarClient s,
+      String key,
+      Outgoing o,
+      int wait,
+      boolean first,
+      long before,
+      Runnable answerLost)
       throws NodeError, SoarException {
     Map<String, String> query =
         wait > 0
@@ -612,6 +700,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
         s.pause(SoarClient.waitMillis(null, attempt));
         continue;
       } catch (SoarClient.Lost e) {
+        answerLost.run(); // the look may pause, and a stop there has the message handled again
         JsonNode found = look(s, key, o, before, e.getMessage());
         if (found != null) {
           return new Posted(null, found);
@@ -636,6 +725,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
       }
       if (status >= 500) {
         SoarException error = SoarClient.error(status, r.body());
+        answerLost.run();
         JsonNode found = look(s, key, o, before, error.describe());
         if (found != null) {
           return new Posted(null, found);
