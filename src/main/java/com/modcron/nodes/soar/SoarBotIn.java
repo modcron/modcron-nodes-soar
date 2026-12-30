@@ -41,7 +41,8 @@ import tools.jackson.databind.node.ArrayNode;
             + " post must be signed: X-SOAR-Signature sha256=<hex> is the HMAC-SHA256, with the"
             + " caller's signing secret, of X-SOAR-Timestamp, a dot and the body; a missing or"
             + " wrong signature, or a timestamp more than 300 seconds from this server's clock, is"
-            + " answered 401 and sends nothing. The payload is what SOAR posts ({event, bot,"
+            + " answered 401 and sends nothing; the node log says why (at most one line in ten"
+            + " seconds, never the secret). The payload is what SOAR posts ({event, bot,"
             + " caller, seq, messageId, direction, from, text, sentAt, attachments}), with the tag"
             + " soar-bot-reply. SOAR repeats a post that is not answered with 2xx (after 2 and 8"
             + " seconds), so the node answers 200 at once and drops a post whose seq it has seen"
@@ -105,6 +106,7 @@ public class SoarBotIn implements TriggerNode<SoarBotIn.Config> {
 
   private Registration hook;
   private final FlowBusy busy = new FlowBusy();
+  private final Refusals refusals = new Refusals();
 
   @Override
   public void start(TriggerHost<Config> host) {
@@ -123,7 +125,10 @@ public class SoarBotIn implements TriggerNode<SoarBotIn.Config> {
       reply.send(HttpReply.text(503, "no signing secret"));
       return;
     }
-    if (!signed(secret.strip(), request, host.now().getEpochSecond())) {
+    long now = host.now().getEpochSecond();
+    String refused = refusal(secret.strip(), request, now);
+    if (refused != null) {
+      refusals.note(host.log(), now, refused, secretName.strip());
       reply.send(HttpReply.text(401, "bad signature"));
       return;
     }
@@ -248,18 +253,30 @@ public class SoarBotIn implements TriggerNode<SoarBotIn.Config> {
   }
 
   /**
-   * Whether the post carries a valid signature: {@code sha256=<hex>} of HMAC-SHA256(secret, ts +
-   * "." + raw body), compared in constant time, and a timestamp within the window of {@code now}.
+   * Why a post is refused, in words for the node log; null when it carries a valid signature:
+   * {@code sha256=<hex>} of HMAC-SHA256(secret, ts + "." + raw body), compared in constant time,
+   * and a timestamp within the window of {@code now}. The words never hold the secret, the
+   * signature or the body.
    */
-  static boolean signed(String secret, HttpRequest request, long now) {
+  static String refusal(String secret, HttpRequest request, long now) {
     String ts = request.header("X-SOAR-Timestamp");
     String signature = request.header("X-SOAR-Signature");
-    if (ts == null || signature == null || !ts.strip().matches("\\d{1,12}")) {
-      return false;
+    if (ts == null || signature == null) {
+      return "it has no X-SOAR-Signature or no X-SOAR-Timestamp, so it was not signed by SOAR";
+    }
+    if (!ts.strip().matches("\\d{1,12}")) {
+      return "its X-SOAR-Timestamp is not a time in seconds";
     }
     ts = ts.strip();
-    if (Math.abs(now - Long.parseLong(ts)) > WINDOW_SECONDS) {
-      return false;
+    long off = now - Long.parseLong(ts);
+    if (Math.abs(off) > WINDOW_SECONDS) {
+      return "its timestamp is "
+          + Math.abs(off)
+          + " s "
+          + (off > 0 ? "behind" : "ahead of")
+          + " this server's clock (at most "
+          + WINDOW_SECONDS
+          + " s): check the clocks, or SOAR sent it again much later";
     }
     byte[] mac;
     try {
@@ -268,14 +285,53 @@ public class SoarBotIn implements TriggerNode<SoarBotIn.Config> {
       m.update((ts + ".").getBytes(StandardCharsets.UTF_8));
       mac = m.doFinal(request.body() == null ? new byte[0] : request.body());
     } catch (GeneralSecurityException e) {
-      return false;
+      return "its signature could not be checked: " + Why.of(e);
     }
     byte[] expected =
         ("sha256=" + HexFormat.of().formatHex(mac)).getBytes(StandardCharsets.US_ASCII);
     byte[] given =
         signature.strip().toLowerCase(java.util.Locale.ROOT).getBytes(StandardCharsets.UTF_8);
-    return MessageDigest.isEqual(expected, given);
+    return MessageDigest.isEqual(expected, given) ? null : WRONG_SIGNATURE;
   }
+
+  /** Why a post whose signature does not match is refused. */
+  static final String WRONG_SIGNATURE =
+      "its signature does not match the signing secret: check that the secret holds the caller's"
+          + " current signing secret (SOAR: Edit bot → Remote callers → Copy signing secret)";
+
+  /**
+   * The node log's line for refused posts: the first at once, then at most one in {@link
+   * SoarBotIn#LOG_EVERY_SECONDS}, with a count of those in between, so a caller with a wrong
+   * secret cannot fill the log.
+   */
+  static final class Refusals {
+    private boolean logged;
+    private long lastLogged;
+    private int unlogged;
+
+    void note(com.modcron.node.Logger log, long now, String why, String secretName) {
+      String line;
+      synchronized (this) {
+        if (logged && now - lastLogged < LOG_EVERY_SECONDS) {
+          unlogged++;
+          return;
+        }
+        line =
+            "A post was refused (401), checked with the secret '"
+                + secretName
+                + "': "
+                + why
+                + (unlogged == 0 ? "" : " (" + unlogged + " more refused since the last line)");
+        logged = true;
+        lastLogged = now;
+        unlogged = 0;
+      }
+      log.warn(line);
+    }
+  }
+
+  /** At most one line about refused posts in this many seconds. */
+  static final long LOG_EVERY_SECONDS = 10;
 
   /** Adds the seq to those seen; false if it was there already. */
   static boolean firstTime(Context ctx, long seq) {

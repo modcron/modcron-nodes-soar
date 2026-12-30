@@ -132,6 +132,43 @@ class SoarBotInTest {
     h.expectNothing(Duration.ofMillis(100));
   }
 
+  /**
+   * A refused post is said in the node log, why and with the secret's name but never the secret:
+   * once at first, then at most once in ten seconds with a count of those in between.
+   */
+  @Test
+  void aRefusedPostIsSaidInTheNodeLogAtMostOnceInTenSeconds() throws Exception {
+    start(true);
+    String body = body(1);
+    long ts = NOW.getEpochSecond();
+    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+    String wrong = sign("other-secret", Long.toString(ts), bytes);
+    assertThat(post(body, ts, wrong).status()).isEqualTo(401);
+    assertThat(warns()).hasSize(1);
+    assertThat(warns().get(0))
+        .contains("A post was refused (401), checked with the secret 'support-signing'")
+        .contains(SoarBotIn.WRONG_SIGNATURE)
+        .doesNotContain(SECRET)
+        .doesNotContain(wrong.substring(7));
+    assertThat(post(body, ts, null).status()).isEqualTo(401);
+    assertThat(post(body, null, wrong).status()).isEqualTo(401);
+    h.advance(Duration.ofSeconds(SoarBotIn.LOG_EVERY_SECONDS - 1));
+    assertThat(post(body, ts, wrong).status()).isEqualTo(401);
+    assertThat(warns()).hasSize(1);
+    h.advance(Duration.ofSeconds(1));
+    // Signed with the right secret, but 310 s old by the engine's clock now.
+    assertThat(signed(body, ts - SoarBotIn.WINDOW_SECONDS).status()).isEqualTo(401);
+    assertThat(warns()).hasSize(2);
+    assertThat(warns().get(1))
+        .contains("its timestamp is " + (SoarBotIn.WINDOW_SECONDS + 10) + " s behind")
+        .endsWith("(3 more refused since the last line)");
+    h.expectNothing(Duration.ofMillis(100));
+  }
+
+  java.util.List<String> warns() {
+    return h.log().stream().filter(l -> l.contains("A post was refused")).toList();
+  }
+
   @Test
   void anOldOrFutureTimestampIs401() throws Exception {
     start(true);
