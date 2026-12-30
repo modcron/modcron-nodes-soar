@@ -316,11 +316,11 @@ final class EventStream {
 
     /** SOAR refused the key so often that the stream stopped polling; the words are for the alarm. */
     default void stoppedPolling(String words) {
-      trouble(words, false);
+      trouble(words);
     }
 
     /** A poll failed; the words are for its alarm and log. */
-    void trouble(String words, boolean outage);
+    void trouble(String words);
 
     /** A poll worked. */
     void fine();
@@ -1010,7 +1010,7 @@ final class EventStream {
     } catch (com.modcron.node.Overloaded e) {
       // No working memory for the answer now: wait a little, nothing is lost.
       for (Member m : ready) {
-        m.trouble("Reading SOAR's events was put off: " + Why.of(e), false);
+        m.trouble("Reading SOAR's events was put off: " + Why.of(e));
       }
       idle(Duration.ofSeconds(5));
       return null;
@@ -1070,7 +1070,7 @@ final class EventStream {
       }
       for (Member m : ready) {
         if (type.equals(m.type())) {
-          m.trouble(f.getMessage(), false);
+          m.trouble(f.getMessage());
         }
       }
       return;
@@ -1118,7 +1118,7 @@ final class EventStream {
       return;
     }
     for (Member m : ready) {
-      m.trouble(words, kind != Trouble.OPERATOR);
+      m.trouble(words);
     }
     // A refused key or request is not asked again sooner than it was before.
     idle(

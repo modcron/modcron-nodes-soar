@@ -355,7 +355,7 @@ abstract class EventReader implements EventStream.Member {
     refusedForGood = startRefusals >= Trouble.REFUSALS_TO_STOP;
     startWait =
         kind == Trouble.SIGN_IN ? EventStream.REFUSED_WAIT : kind.wait(startTries, retryAfter);
-    trouble(refusedForGood ? EventStream.STOPPED : words, kind != Trouble.OPERATOR);
+    trouble(refusedForGood ? EventStream.STOPPED : words);
   }
 
   /** A step of the start that may be tried again. */
@@ -1197,11 +1197,11 @@ abstract class EventReader implements EventStream.Member {
   @Override
   public void stoppedPolling(String words) {
     StatusLine.state(host, null);
-    trouble(words, false);
+    trouble(words);
   }
 
   @Override
-  public final void trouble(String words, boolean outage) {
+  public final void trouble(String words) {
     boolean first;
     synchronized (this) {
       first = !words.equals(troubleWords);

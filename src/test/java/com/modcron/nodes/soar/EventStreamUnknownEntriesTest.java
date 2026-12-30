@@ -101,7 +101,7 @@ class EventStreamUnknownEntriesTest {
     }
 
     @Override
-    public void trouble(String words, boolean outage) {}
+    public void trouble(String words) {}
 
     @Override
     public void fine() {}
