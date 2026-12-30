@@ -69,7 +69,7 @@ final class SoarPoller {
           + " so it goes on by itself once that is done. A refused key (401) raises the alarm at"
           + " once. At an interval of 150 seconds or more it keeps trying at every interval. At a shorter"
           + " one it stops after five or more refusals, no sooner than 16 intervals and 331 seconds after"
-          + " the first (with 60 seconds, about 21 minutes), as more tries with a refused key can do harm. A"
+          + " the first (with 60 seconds, about 22 minutes), as more tries with a refused key can do harm. A"
           + " stopped trigger makes no call while the key stays the same, and goes on by itself"
           + " once the key or the SOAR address is changed. If the key was right all along, reset"
           + " the node, trigger it by hand, or change and deploy its flow. A poll that works clears the"
