@@ -143,6 +143,22 @@ class SoarGroupInTest {
     assertThat(texts(r)).containsExactly("once it is there");
   }
 
+  /**
+   * An Error on the node's own reading thread (here a stack overflow while a message is handed
+   * over) does not end the node's reading: the alarm says so, and after the wait it reads on from
+   * its saved place, so the message comes.
+   */
+  @Test
+  void anErrorOnTheNodesOwnThreadIsToldAndTheReadingGoesOn() {
+    Running r = started(config(List.of()));
+    r.host().nextEmitError.set(new StackOverflowError());
+    soar.post("g-1", "anna", "through the error");
+    await(() -> r.host().alarms.stream().anyMatch(a -> a.startsWith("Reading SOAR's events failed")), "the alarm");
+    await(() -> texts(r).contains("through the error"), "the message after the wait");
+    await(() -> r.host().alarm == null, "the alarm cleared");
+    assertThat(texts(r)).containsExactly("through the error");
+  }
+
   /** None chosen: only a changed deploy can choose one, so the node says so and waits for it. */
   @Test
   void aNodeWithNoServiceChosenSaysSo() {

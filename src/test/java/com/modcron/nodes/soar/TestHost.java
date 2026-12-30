@@ -242,7 +242,15 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   /** Not null: runs just before an emit is refused (e.g. a stop, as when the stop ended the wait). */
   volatile Runnable beforeRefusal;
 
+  /** Not null: the next emit throws it, once (an Error the node did not expect). */
+  final java.util.concurrent.atomic.AtomicReference<Error> nextEmitError =
+      new java.util.concurrent.atomic.AtomicReference<>();
+
   public void emit(String output, Message message) {
+    Error once = nextEmitError.getAndSet(null);
+    if (once != null) {
+      throw once;
+    }
     if (disabled) {
       throw new com.modcron.node.TriggerDisabled("disabled");
     }
