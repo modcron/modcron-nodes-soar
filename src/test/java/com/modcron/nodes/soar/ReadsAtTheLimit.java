@@ -22,7 +22,10 @@ import tools.jackson.databind.node.ObjectNode;
  * until all have arrived, so they are read at once.
  *
  * {@code file-over}: a file of 21 MiB, over the 20 MB this node once took at most: a result or a
- * refusal in words, as any other read.
+ * refusal in words, as any other read. {@code list-big}: the bot list made just over {@link
+ * #BIG_LIST_BYTES}, over the 2 MB a read's answer once was at most. {@code list-never}: an answer
+ * that says it is {@link #NEVER_BYTES} long, more than the whole heap: it can never fit, and must
+ * be refused in words.
  *
  * <p>Arguments: {@code <list|file|file-over> <nodes, comma-separated> <must deliver: true|false>}. Prints
  * what arrived; exits 0 when every node ended in a result or a refusal in words, and (with must
@@ -36,11 +39,22 @@ public final class ReadsAtTheLimit {
   /** How large the bot list is made: 2 MB, the most a read's answer once was. */
   static final long LIST_BYTES = 2L * 1024 * 1024;
 
+  /** How large the list over 2 MB is made. */
+  static final long BIG_LIST_BYTES = 3L * 1024 * 1024;
+
+  /** What the answer that can never fit says its length is: 1 GiB. */
+  static final long NEVER_BYTES = 1L << 30;
+
   /** The size of the file over 20 MB. */
   static final long OVER_BYTES = 21L << 20;
 
   /** The recorded bot list, its bots repeated until it is just under {@link #LIST_BYTES}. */
   static byte[] bigList() {
+    return list(LIST_BYTES - 300_000);
+  }
+
+  /** The recorded bot list, its bots repeated until it is longer than {@code bytes}. */
+  static byte[] list(long bytes) {
     ObjectNode a = (ObjectNode) Recorded.body("list-bots").deepCopy();
     ArrayNode recorded = (ArrayNode) a.path("bots");
     ArrayNode bots = a.putArray("bots");
@@ -51,7 +65,7 @@ public final class ReadsAtTheLimit {
       bots.add(b);
       n++;
       if (n % 500 == 0
-          && FakeSoar.J.writeValueAsBytes(a).length > LIST_BYTES - 300_000) {
+          && FakeSoar.J.writeValueAsBytes(a).length > bytes) {
         return FakeSoar.J.writeValueAsBytes(a);
       }
     }
@@ -59,13 +73,16 @@ public final class ReadsAtTheLimit {
 
   public static void main(String[] args) throws Exception {
     boolean over = args[0].equals("file-over");
+    boolean never = args[0].equals("list-never");
     boolean file = args[0].startsWith("file");
     List<String> nodes = List.of(args[1].split(","));
     boolean mustDeliver = Boolean.parseBoolean(args[2]);
     byte[] capabilities = Recorded.bytes("capabilities.json");
     // The file is written a chunk at a time, never held whole: the stand-in shares the heap.
-    byte[] list = file ? null : bigList();
-    long length = over ? OVER_BYTES : file ? (long) FILE_MIB << 20 : list.length;
+    byte[] list =
+        file || never ? null : args[0].equals("list-big") ? list(BIG_LIST_BYTES) : bigList();
+    long length =
+        never ? NEVER_BYTES : over ? OVER_BYTES : file ? (long) FILE_MIB << 20 : list.length;
     System.out.println(
         "Heap: " + (Runtime.getRuntime().maxMemory() >> 20) + " MB; " + nodes.size() + " x "
             + length + " bytes (" + args[0] + ")");
@@ -92,7 +109,18 @@ public final class ReadsAtTheLimit {
             ex.getResponseHeaders()
                 .add("Content-Type", file ? "application/octet-stream" : "application/json");
             ex.sendResponseHeaders(200, length);
-            if (file) {
+            if (never) {
+              // Spaces, a chunk at a time, until the node gives up the answer.
+              byte[] chunk = new byte[64 * 1024];
+              java.util.Arrays.fill(chunk, (byte) ' ');
+              try {
+                for (long sent = 0; sent < length; sent += chunk.length) {
+                  ex.getResponseBody().write(chunk);
+                }
+              } catch (java.io.IOException given) {
+                // the node closed it
+              }
+            } else if (file) {
               byte[] chunk = new byte[64 * 1024];
               for (long sent = 0; sent < length; sent += chunk.length) {
                 ex.getResponseBody().write(chunk);
@@ -154,6 +182,9 @@ public final class ReadsAtTheLimit {
         }
       }
       ok = arrived && results + words == nodes.size();
+      if (never) {
+        ok &= words == nodes.size(); // more than the heap: refused in words, never kept
+      }
       if (mustDeliver) {
         ok &= results == nodes.size();
       }

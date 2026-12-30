@@ -126,6 +126,18 @@ class LimitTest {
     reads("list", "a,b", "false");
   }
 
+  /** A read's answer over the 2 MB it once was at most comes through on the smallest server. */
+  @Test
+  void oneListReadOfThreeMegabytesOn512MbIsDeliveredAsAResult() throws Exception {
+    reads512("list-big", "a", "true");
+  }
+
+  /** An answer longer than the whole heap can never fit: refused in words, never an exit. */
+  @Test
+  void oneReadThatCanNeverFitOn512MbIsRefusedInWordsNeverAnExit() throws Exception {
+    reads512("list-never", "a", "false");
+  }
+
   @Test
   void oneFileReadOf19MbOn512MbIsDeliveredAsAnAttachment() throws Exception {
     reads512("file", "a", "true");
