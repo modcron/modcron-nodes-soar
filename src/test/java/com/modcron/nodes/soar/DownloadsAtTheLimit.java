@@ -24,8 +24,8 @@ import tools.jackson.databind.node.ObjectNode;
  * once, in a real engine with working memory sized as a server sizes it.
  *
  * <ul>
- *   <li>{@code messages}: SOAR Messages' download-file, a file of {@code mib} MB (by default 50
- *       MB, the most a download once was).
+ *   <li>{@code messages}: SOAR Messages' download-file, a file of {@code mib} MB (by default the
+ *       50 MB a download may be).
  *   <li>{@code request}: SOAR Request's GET, answered with a JSON object of {@code mib} MB (one
  *       long text): the older nodes' JSON read. A result is the parsed answer, whole.
  *   <li>{@code bot}: SOAR Bot's ask with download attachments on; the bot's reply has one file of

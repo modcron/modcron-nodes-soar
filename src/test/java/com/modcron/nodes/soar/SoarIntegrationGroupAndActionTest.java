@@ -323,17 +323,31 @@ class SoarIntegrationGroupAndActionTest {
     assertThat(h.alarm()).isNull();
   }
 
-  /**
-   * A read's answer is held in working memory as large as SOAR sends it: one of 3 MB, over the 2 MB
-   * this node once read at most, is the result, with no refusal and no advice.
-   */
   @Test
-  void aReadAnswerOfThreeMegabytesIsTheResult() {
-    soar.on("GET", Recorded.API + "/bots", r -> largeJson(3 * 1024 * 1024));
+  void aReadOverItsCapIsRefusedInWordsThatNameASmallerPage() {
+    String path = Recorded.API + "/bots/demo-bot/messages";
+    soar.on("GET", path, r -> overTheCap());
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "bot.messages");
+    c.put("bot", "demo-bot");
+    c.put("params", Map.of("sender", "demo-user", "limit", 500));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .isEqualTo(
+            "The answer from SOAR is larger than 2 MB, the most this node reads. Ask for fewer:"
+                + " set a smaller limit in Parameters.");
+  }
+
+  @Test
+  void aReadWithNoPageOverItsCapSaysSOAROffersNone() {
+    soar.on("GET", Recorded.API + "/bots", r -> overTheCap());
     start(SoarIntegrationAction.class, Map.of("action", "instance.list-bots"), false);
     h.send("{}");
-    Message out = h.next("out");
-    assertThat(out.payload().path("pad").asString()).hasSize(3 * 1024 * 1024 - 10);
+    assertThat(h.nextError().error().what())
+        .isEqualTo(
+            "The answer from SOAR is larger than 2 MB, the most this node reads. SOAR offers no"
+                + " smaller page for this read.");
   }
 
   @Test
@@ -352,10 +366,31 @@ class SoarIntegrationGroupAndActionTest {
         .doesNotContain("smaller page");
   }
 
-  /** A JSON answer of exactly {@code bytes} bytes: an object with one long text, {@code pad}. */
-  static Reply largeJson(int bytes) {
-    String body = "{\"pad\":\"" + "x".repeat(bytes - 10) + "\"}";
-    return new Reply(200, body.getBytes(java.nio.charset.StandardCharsets.UTF_8), Map.of("Content-Type", "application/json"));
+  @Test
+  void aFileReadRefusedAsTooLargeSaysItsOwnWordsWithoutTheAdvice() {
+    byte[] big = new byte[(int) Integration.MAX_FILE + 1];
+    soar.on(
+        "GET",
+        Recorded.API + "/files/f14",
+        new Reply(200, big, Map.of("Content-Type", "application/octet-stream")));
+    Map<String, Object> c = new HashMap<>();
+    c.put("action", "instance.file");
+    c.put("params", Map.of("fileId", "f14"));
+    start(SoarIntegrationAction.class, c, false);
+    h.send("{}");
+    assertThat(h.nextError().error().what())
+        .contains("as an attachment")
+        .doesNotContain("Ask for fewer")
+        .doesNotContain("smaller page");
+  }
+
+  /** A JSON answer one byte over a read's cap. */
+  static Reply overTheCap() {
+    byte[] b = new byte[(int) SoarIntegrationAction.READ_ANSWER_CAP + 1];
+    java.util.Arrays.fill(b, (byte) ' ');
+    b[0] = '{';
+    b[b.length - 1] = '}';
+    return new Reply(200, b, Map.of("Content-Type", "application/json"));
   }
 
   @Test
@@ -416,9 +451,8 @@ class SoarIntegrationGroupAndActionTest {
     assertThat(out.attachments().get("f12").size()).isEqualTo(png.length);
   }
 
-  /** A file over 20 MB, the most this node once took, is the attachment: working memory is the bound. */
   @Test
-  void aFileOverTwentyMegabytesIsTheAttachment() {
+  void aFileOverSoarsLimitIsRefusedInWords() {
     byte[] big = new byte[(int) Integration.MAX_FILE + 1];
     soar.on(
         "GET",
@@ -429,9 +463,9 @@ class SoarIntegrationGroupAndActionTest {
     c.put("params", Map.of("fileId", "f13"));
     start(SoarIntegrationAction.class, c, false);
     h.send("{}");
-    Message out = h.next("out");
-    assertThat(out.payload().path("size").asLong()).isEqualTo(big.length);
-    assertThat(out.attachments().get("f13").size()).isEqualTo(big.length);
+    assertThat(h.nextError().error().what())
+        .startsWith("The answer from SOAR is larger than ")
+        .contains("as an attachment");
   }
 
   @Test

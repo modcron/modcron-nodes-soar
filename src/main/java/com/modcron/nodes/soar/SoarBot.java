@@ -91,8 +91,8 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
   /**
    * How many messages the node reads at a time when it looks through a conversation (catching up
    * before a send, looking for its own message, waiting for replies). A page of {@link #PAGE}
-   * messages of the longest text SOAR takes (64 KB) are 32 MB, more than a small server may hold for
-   * one node, and the node could then never send in that conversation; 50 of them are 3 MB.
+   * messages can pass the client's 10 MB answer cap as soon as they average 21 KB, and the node could then
+   * never send in that conversation; 50 messages of the longest text SOAR takes (64 KB) are 3 MB.
    */
   static final int READ_PAGE = 50;
 
@@ -182,8 +182,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
               showWhen = "operation=ask",
               help =
                   "Fetch the files the bot attached to its replies and add them to the message as"
-                      + " attachments (each held in working memory; one there is no room for is"
-                      + " refused in words); each reply attachment then names its"
+                      + " attachments (up to 50 MB each); each reply attachment then names its"
                       + " Modcron attachment in 'attachment'. Off: only their names and addresses"
                       + " are in the result.")
           Boolean downloadAttachments,
@@ -605,7 +604,7 @@ public class SoarBot implements ProcessNode<SoarBot.Config> {
                 o.body(),
                 o.contentType(),
                 key,
-                SoarClient.MOST_BYTES);
+                SoarClient.MAX_ANSWER_BYTES);
       } catch (SoarClient.Unsent e) {
         if (last) {
           throw new NodeError(Why.of(e) + "; the message was not sent");

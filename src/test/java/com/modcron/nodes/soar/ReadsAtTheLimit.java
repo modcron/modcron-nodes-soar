@@ -17,40 +17,37 @@ import tools.jackson.databind.node.ObjectNode;
  * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
  * server: SOAR Action nodes each run a read at once, in a real engine with working memory sized as
  * a server sizes it ({@link SmallServer}). {@code list}: {@code instance.list-bots}, answered with
- * the recorded bot list made just under {@link #LIST_BYTES}; {@code file}: {@code instance.file},
+ * the recorded bot list made just under the read's 2 MB cap ({@link #LIST_BYTES}); {@code file}: {@code instance.file},
  * answered with a file of 19 MiB, written a chunk at a time. The stand-in SOAR holds the reads
  * until all have arrived, so they are read at once.
  *
- * {@code file-over}: a file of 21 MiB, over the 20 MB this node once took at most: a result or a
- * refusal in words, as any other read. {@code list-big}: the bot list made just over {@link
- * #BIG_LIST_BYTES}, over the 2 MB a read's answer once was at most. {@code list-never}: an answer
- * that says it is {@link #NEVER_BYTES} long, more than the whole heap: it can never fit, and must
- * be refused in words. {@code file-unknown} and {@code list-unknown}: a file, and a JSON answer,
- * of {@link #UNKNOWN_BYTES} sent without a Content-Length (chunked): each a result or a refusal
- * in words, never an exit.
+ * {@code file-over}: a file of 21 MiB, over SOAR's 20 MB. {@code list-big}: the bot list made just
+ * over {@link #BIG_LIST_BYTES}, over a read's 2 MB. {@code list-never}: an answer that says it is
+ * {@link #NEVER_BYTES} long, more than the whole heap. {@code file-unknown} and {@code
+ * list-unknown}: a file, and a JSON answer, of the size given (MB), sent without a Content-Length
+ * (chunked). With {@code unknown-length} last, a {@code list} or {@code file} answer is sent
+ * without one too.
  *
- * <p>Arguments: {@code <list|file|file-over> <nodes, comma-separated> <must deliver: true|false>}. Prints
- * what arrived; exits 0 when every node ended in a result or a refusal in words, and (with must
- * deliver) every read was a whole result; 1 otherwise. Running out of memory ends the JVM.
+ * <p>Arguments: {@code <mode> <nodes, comma-separated> <expect: true|false|words> [MB]
+ * [unknown-length]}: true, every read a whole result; words, every read refused in words; false,
+ * each one or the other. Prints what arrived; exits 0 when that holds, 1 otherwise. Running out
+ * of memory ends the JVM.
  */
 public final class ReadsAtTheLimit {
   private ReadsAtTheLimit() {}
 
   static final int FILE_MIB = 19;
 
-  /** How large the bot list is made: 2 MB, the most a read's answer once was. */
+  /** A read's answer cap, which the bot list is made just under. */
   static final long LIST_BYTES = 2L * 1024 * 1024;
 
   /** How large the list over 2 MB is made. */
   static final long BIG_LIST_BYTES = 3L * 1024 * 1024;
 
-  /** How large the answers sent without a length are: 150 MB. */
-  static final long UNKNOWN_BYTES = 150L << 20;
-
   /** What the answer that can never fit says its length is: 1 GiB. */
   static final long NEVER_BYTES = 1L << 30;
 
-  /** The size of the file over 20 MB. */
+  /** The size of the file over SOAR's 20 MB. */
   static final long OVER_BYTES = 21L << 20;
 
   /** The recorded bot list, its bots repeated until it is just under {@link #LIST_BYTES}. */
@@ -79,17 +76,19 @@ public final class ReadsAtTheLimit {
   public static void main(String[] args) throws Exception {
     boolean over = args[0].equals("file-over");
     boolean never = args[0].equals("list-never");
-    boolean unknown = args[0].endsWith("-unknown");
+    boolean sized = args[0].endsWith("-unknown");
+    boolean unknown = sized || args[args.length - 1].equals("unknown-length");
     boolean padded = never || args[0].equals("list-unknown");
     boolean file = args[0].startsWith("file");
     List<String> nodes = List.of(args[1].split(","));
-    boolean mustDeliver = Boolean.parseBoolean(args[2]);
+    boolean mustDeliver = args[2].equals("true");
+    boolean mustRefuse = args[2].equals("words");
     byte[] capabilities = Recorded.bytes("capabilities.json");
     // The file is written a chunk at a time, never held whole: the stand-in shares the heap.
     byte[] list =
         file || padded ? null : args[0].equals("list-big") ? list(BIG_LIST_BYTES) : bigList();
     long length =
-        never ? NEVER_BYTES : unknown ? UNKNOWN_BYTES : over ? OVER_BYTES : file ? (long) FILE_MIB << 20 : list.length;
+        never ? NEVER_BYTES : sized ? Long.parseLong(args[3]) << 20 : over ? OVER_BYTES : file ? (long) FILE_MIB << 20 : list.length;
     System.out.println(
         "Heap: " + (Runtime.getRuntime().maxMemory() >> 20) + " MB; " + nodes.size() + " x "
             + length + " bytes (" + args[0] + ")");
@@ -198,8 +197,8 @@ public final class ReadsAtTheLimit {
         }
       }
       ok = arrived && results + words == nodes.size();
-      if (never) {
-        ok &= words == nodes.size(); // more than the heap: refused in words, never kept
+      if (mustRefuse) {
+        ok &= words == nodes.size();
       }
       if (mustDeliver) {
         ok &= results == nodes.size();

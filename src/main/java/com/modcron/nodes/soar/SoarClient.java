@@ -31,14 +31,13 @@ final class SoarClient {
   static final JsonMapper JSON = Json.MAPPER;
 
   /**
-   * The most bytes of an answer: the largest array the JVM makes. Below it, the server's working
-   * memory is the bound: an answer, a file and the JSON parsed from it are read into room reserved
-   * for them first (see {@link Downloads}).
+   * The most bytes of a JSON answer that are read; within it, the answer and the JSON parsed from
+   * it are read into working memory reserved for them first (see {@link Downloads}).
    */
-  static final long MOST_BYTES = Integer.MAX_VALUE - 8;
+  static final long MAX_ANSWER_BYTES = 10L * 1024 * 1024;
 
-  /** The most bytes of an error answer that are read: SOAR's are a line of words. */
-  static final long ERROR_BYTES = 64 * 1024;
+  /** The most bytes of a file that are read, into working memory reserved for it first. */
+  static final long MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024;
 
   /** The most seconds one wait for a throttled call may take. */
   static final int MAX_WAIT_SECONDS = 60;
@@ -139,7 +138,7 @@ final class SoarClient {
             bytes,
             body == null ? null : "application/json",
             bearer,
-            MOST_BYTES,
+            MAX_ANSWER_BYTES,
             repeatable)) {
       return raw.json();
     } catch (com.modcron.node.Overloaded e) {
@@ -178,7 +177,7 @@ final class SoarClient {
       String contentType,
       String bearer)
       throws SoarException, NodeError {
-    return raw(method, path, query, body, contentType, bearer, MOST_BYTES);
+    return raw(method, path, query, body, contentType, bearer, MAX_ANSWER_BYTES);
   }
 
   /** As above, with the most bytes of answer that will be read. */
@@ -196,11 +195,11 @@ final class SoarClient {
 
   /**
    * A file, read under working memory into {@code into} (see {@link Downloads}): its body is held
-   * there until {@link Downloads#attach} puts it on the message. Bounded by working memory; tries
-   * as any GET.
+   * there until {@link Downloads#attach} puts it on the message. At most {@link
+   * #MAX_DOWNLOAD_BYTES}; tries as any GET.
    */
   Raw download(String path, String bearer, Downloads into) throws SoarException, NodeError {
-    return raw("GET", path, null, null, null, bearer, MOST_BYTES, true, into);
+    return raw("GET", path, null, null, null, bearer, MAX_DOWNLOAD_BYTES, true, into);
   }
 
   /**
@@ -438,8 +437,8 @@ final class SoarClient {
       int status = response.statusCode();
       long length = response.headers().firstValueAsLong("content-length").orElse(-1);
       if (status < 200 || status >= 300) {
-        // SOAR's error answer, never a file nor a page of results.
-        data = read(response.body(), ERROR_BYTES);
+        // SOAR's error answer, never a file: read as a JSON answer is, not counted.
+        data = read(response.body(), MAX_ANSWER_BYTES);
       } else if (into != null) {
         // A file: room for it is reserved before it is read, and it is read into that room.
         try (java.io.InputStream in = response.body()) {

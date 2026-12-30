@@ -121,6 +121,12 @@ final class EventStream {
   /** Tests only: the limit a new stream starts with. */
   static volatile int startLimit = MAX_LIMIT;
 
+  /**
+   * The most bytes of one answer: 2 MB, as for SOAR Action's reads, so the smallest server can read
+   * and parse it.
+   */
+  static final long ANSWER_CAP = 2L * 1024 * 1024;
+
   /** The wait after a refusal that waiting will not fix by itself (a refused key, a bad request). */
   static final Duration REFUSED_WAIT = Duration.ofSeconds(60);
 
@@ -1234,6 +1240,7 @@ final class EventStream {
     try {
       return KitHttp.of(host, Integration.base(service.url()), TlsTrust.VERIFIED)
           .waits(d -> Thread.sleep(d))
+          .answerCap(ANSWER_CAP)
           .service(Integration.SOAR)
           .timeout(timeout)
           .maxTries(1)

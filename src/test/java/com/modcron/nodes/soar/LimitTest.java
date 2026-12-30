@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.modcron.kit.testing.SmallHeap;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The limit test: on the smallest server (a 128 MB heap, working memory as a server sizes it), two
@@ -13,10 +15,10 @@ import org.junit.jupiter.api.Test;
  * one 19 MiB file (just under SOAR's 20 MB), delivered as a result (the files sent leave the
  * result) and kept on the result, two of 19 MiB at once and two of 8 MiB at once, each a result or a refusal
  * in words, never an exit, and one 8 MiB file delivered as a result; and SOAR Action's reads: a
- * bot list of 2 MB and a file of 19 MiB, one alone delivered as a result, two
+ * bot list just under the read's 2 MB cap and a file just under SOAR's 20 MB, one alone delivered as a result, two
  * at once each a result or a refusal in words, never an exit. And the downloads that become
- * attachments (SOAR Messages' download-file, SOAR Bot's reply files): a file of 50 MB, the most a
- * download once was, alone and two at once, ends in the file or in words, never an exit; the reply files of one
+ * attachments (SOAR Messages' download-file, SOAR Bot's reply files): a file of the 50 MB a download
+ * may be, alone and two at once, ends in the file or in words, never an exit; the reply files of one
  * message are bounded by working memory: three of 40 MB are the message on a 1 GB heap and a
  * refusal in words at 128 MB.
  */
@@ -126,47 +128,67 @@ class LimitTest {
     reads("list", "a,b", "false");
   }
 
-  /** A read's answer over the 2 MB it once was at most comes through on the smallest server. */
+  /** A read's answer over its 2 MB is refused in words that say how to ask for less. */
   @Test
-  void oneListReadOfThreeMegabytesOn512MbIsDeliveredAsAResult() throws Exception {
-    reads512("list-big", "a", "true");
+  void oneListReadOfThreeMegabytesOn512MbIsRefusedInWords() throws Exception {
+    reads512("list-big", "a", "words");
   }
 
   /**
-   * 150 MB sent without a Content-Length, through each read that has no size of its own: SOAR
-   * Action's file read and JSON read (the kit's reading), SOAR Messages' download-file, SOAR
-   * Bot's reply file and SOAR Request's JSON read (this plugin's reading). Each is a result or a refusal in words, and the
-   * server stays up. Each runs in a JVM of its own, so an exit in one does not hide the others.
+   * 150, 300 and 600 MB sent without a Content-Length, through each read: SOAR Action's file read
+   * and JSON read (the kit's reading), SOAR Messages' download-file, SOAR Bot's reply file and SOAR
+   * Request's JSON read (this plugin's reading). Each is over its size and refused in words, and
+   * the server stays up. Each runs in a JVM of its own, so an exit in one does not hide the others.
+   */
+  @ParameterizedTest(name = "{0} MB")
+  @ValueSource(ints = {150, 300, 600})
+  void aFileWithNoLengthReadBySoarActionOn512MbIsRefusedInWordsNeverAnExit(int mb) throws Exception {
+    reads512("file-unknown", "a", "words", Integer.toString(mb));
+  }
+
+  @ParameterizedTest(name = "{0} MB")
+  @ValueSource(ints = {150, 300, 600})
+  void aJsonAnswerWithNoLengthReadBySoarActionOn512MbIsRefusedInWordsNeverAnExit(int mb) throws Exception {
+    reads512("list-unknown", "a", "words", Integer.toString(mb));
+  }
+
+  @ParameterizedTest(name = "{0} MB")
+  @ValueSource(ints = {150, 300, 600})
+  void aDownloadWithNoLengthBySoarMessagesOn512MbIsRefusedInWordsNeverAnExit(int mb) throws Exception {
+    downloads512("messages", "a", "words", Integer.toString(mb), "unknown-length");
+  }
+
+  @ParameterizedTest(name = "{0} MB")
+  @ValueSource(ints = {150, 300, 600})
+  void aJsonAnswerWithNoLengthForSoarRequestOn512MbIsRefusedInWordsNeverAnExit(int mb) throws Exception {
+    downloads512("request", "a", "words", Integer.toString(mb), "unknown-length");
+  }
+
+  @ParameterizedTest(name = "{0} MB")
+  @ValueSource(ints = {150, 300, 600})
+  void aReplyFileWithNoLengthForSoarBotOn512MbIsRefusedInWordsNeverAnExit(int mb) throws Exception {
+    downloads512("bot", "a", "words", Integer.toString(mb), "unknown-length");
+  }
+
+  /**
+   * No worse than the released plugin, with no Content-Length: two JSON answers of 5 MB at once
+   * for SOAR Request, and two bot lists just under 2 MB at once for SOAR Action, are both
+   * delivered, as the released plugin delivers them.
    */
   @Test
-  void aFileOf150MbWithNoLengthReadBySoarActionOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
-    reads512("file-unknown", "a", "false");
+  void twoJsonAnswersOf5MbWithNoLengthAtOnceForSoarRequestOn512MbAreBothDelivered() throws Exception {
+    downloads512("request", "a,b", "file", "5", "unknown-length");
   }
 
   @Test
-  void aJsonAnswerOf150MbWithNoLengthReadBySoarActionOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
-    reads512("list-unknown", "a", "false");
+  void twoListReadsWithNoLengthAtOnceForSoarActionOn512MbAreBothDelivered() throws Exception {
+    reads512("list", "a,b", "true", "unknown-length");
   }
 
-  @Test
-  void aDownloadOf150MbWithNoLengthBySoarMessagesOn512MbIsTheFileOrWordsNeverAnExit() throws Exception {
-    downloads512("messages", "a", "either", "150", "unknown-length");
-  }
-
-  @Test
-  void aJsonAnswerOf150MbWithNoLengthForSoarRequestOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
-    downloads512("request", "a", "either", "150", "unknown-length");
-  }
-
-  @Test
-  void aReplyFileOf150MbWithNoLengthForSoarBotOn512MbIsTheFileOrWordsNeverAnExit() throws Exception {
-    downloads512("bot", "a", "either", "150", "unknown-length");
-  }
-
-  /** An answer longer than the whole heap can never fit: refused in words, never an exit. */
+  /** An answer longer than the whole heap: refused in words, never an exit. */
   @Test
   void oneReadThatCanNeverFitOn512MbIsRefusedInWordsNeverAnExit() throws Exception {
-    reads512("list-never", "a", "false");
+    reads512("list-never", "a", "words");
   }
 
   @Test
@@ -194,15 +216,15 @@ class LimitTest {
   }
 
   @Test
-  void aFileReadOver20MbOn512MbIsAResultOrWordsNeverAnExit() throws Exception {
-    reads512("file-over", "a", "false");
+  void aFileReadOverSoarsLimitOn512MbIsRefusedInWords() throws Exception {
+    reads512("file-over", "a", "words");
   }
 
   /** The smaller-server case: best effort. */
   @Tag("below-floor")
   @Test
-  void aFileReadOver20MbOnA128MbHeapIsAResultOrWordsNeverAnExit() throws Exception {
-    reads("file-over", "a", "false");
+  void aFileReadOverSoarsLimitOnA128MbHeapIsRefusedInWords() throws Exception {
+    reads("file-over", "a", "words");
   }
 
   // Downloads put on the message as attachments: the file is read into working memory reserved

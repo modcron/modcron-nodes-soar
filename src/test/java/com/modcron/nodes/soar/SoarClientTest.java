@@ -111,9 +111,9 @@ class SoarClientTest extends SoarTestBase {
     assertThat(
             org.assertj.core.api.Assertions.catchThrowable(() ->
                 SoarClient.read(
-                    new java.io.ByteArrayInputStream(new byte[(int) SoarClient.ERROR_BYTES + 1]),
-                    SoarClient.ERROR_BYTES)))
-        .hasMessage("The answer is larger than 65,536 bytes");
+                    new java.io.ByteArrayInputStream(new byte[11 * 1024 * 1024]),
+                    SoarClient.MAX_ANSWER_BYTES)))
+        .hasMessage("The answer is larger than 10 MB");
   }
 
   @Test
@@ -427,16 +427,16 @@ class SoarClientTest extends SoarTestBase {
   }
 
   /**
-   * A JSON answer larger than the 10 MB this client once read at most is read and parsed in room
-   * reserved for both first, and the room is given back once it is parsed.
+   * A JSON answer is read and parsed in room reserved for both first (it was not counted at all),
+   * and the room is given back once it is parsed.
    */
   @Test
-  void aJsonAnswerOfElevenMegabytesIsReadAndParsedInRoomReservedForIt() throws Exception {
-    byte[] big = ("{\"pad\":\"" + "x".repeat(11 << 20) + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+  void aJsonAnswerOfNineMegabytesIsReadAndParsedInRoomReservedForIt() throws Exception {
+    byte[] big = ("{\"pad\":\"" + "x".repeat(9 << 20) + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
     soar.on("GET", "/big", s -> new Reply(200, big, java.util.Map.of("Content-Type", "application/json")));
     var memory = new Counted();
     var j = counted(memory).call("GET", "/big", null, null, null);
-    assertThat(j.path("pad").asString()).hasSize(11 << 20);
+    assertThat(j.path("pad").asString()).hasSize(9 << 20);
     assertThat(memory.most.get())
         .isGreaterThanOrEqualTo(
             com.modcron.node.MemoryEstimate.bytes(big.length)
