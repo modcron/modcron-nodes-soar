@@ -128,19 +128,20 @@ public class SoarRequest implements ProcessNode<SoarRequest.Config> {
     String bearer =
         Support.blank(c.secret()) ? null : SoarClients.secret(host, c.secret(), "bearer secret");
     SoarClient s = SoarClients.of(host, c.service());
-    try {
-      SoarClient.Raw raw =
-          s.raw(
-              method,
-              path,
-              query,
-              body == null ? null : SoarClient.JSON.writeValueAsBytes(body),
-              body == null ? null : "application/json",
-              bearer);
+    try (SoarClient.Raw raw =
+        s.raw(
+            method,
+            path,
+            query,
+            body == null ? null : SoarClient.JSON.writeValueAsBytes(body),
+            body == null ? null : "application/json",
+            bearer)) {
       ObjectNode result = Support.F.objectNode();
       result.put("status", raw.status());
       try {
         result.set("body", raw.json());
+      } catch (com.modcron.node.Overloaded e) {
+        throw SoarClient.noRoomToParse(method, e);
       } catch (RuntimeException e) {
         throw SoarClient.notJson(e);
       }

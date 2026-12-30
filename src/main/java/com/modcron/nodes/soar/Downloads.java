@@ -140,6 +140,19 @@ final class Downloads implements AutoCloseable {
     }
   }
 
+  /**
+   * Grows the room held for what was just read by what parsing {@code textBytes} of it as JSON
+   * takes, before it is parsed.
+   *
+   * @throws NodeError if there is no room for it while the message holds files already
+   * @throws com.modcron.node.Overloaded in the server's words if there is no room for it
+   */
+  void parsing(long textBytes) throws NodeError {
+    if (lease != null) {
+      grow(MemoryEstimate.jsonText(textBytes));
+    }
+  }
+
   /** Grows the room held for the file being read by {@code bytes}. */
   private void grow(long bytes) throws NodeError {
     try {

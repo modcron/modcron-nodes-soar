@@ -111,9 +111,9 @@ class SoarClientTest extends SoarTestBase {
     assertThat(
             org.assertj.core.api.Assertions.catchThrowable(() ->
                 SoarClient.read(
-                    new java.io.ByteArrayInputStream(new byte[11 * 1024 * 1024]),
-                    SoarClient.MAX_ANSWER_BYTES)))
-        .hasMessage("The answer is larger than 10 MB");
+                    new java.io.ByteArrayInputStream(new byte[(int) SoarClient.ERROR_BYTES + 1]),
+                    SoarClient.ERROR_BYTES)))
+        .hasMessage("The answer is larger than 65,536 bytes");
   }
 
   @Test
@@ -372,5 +372,92 @@ class SoarClientTest extends SoarTestBase {
     }
     // A : inside an ordinary segment is left alone.
     assertThat(c.pathOf("https://soar.example/soar/api/files/a:b")).isEqualTo("/api/files/a:b");
+  }
+
+  /** Working memory that counts what is held, keeps the most held at once, and may refuse. */
+  static final class Counted implements com.modcron.node.NodeMemory {
+    final java.util.concurrent.atomic.AtomicLong held = new java.util.concurrent.atomic.AtomicLong();
+    final java.util.concurrent.atomic.AtomicLong most = new java.util.concurrent.atomic.AtomicLong();
+    volatile boolean refuse;
+
+    @Override
+    public com.modcron.node.MemoryLease reserve(long bytes) {
+      if (refuse) {
+        throw new com.modcron.node.Overloaded("No working memory now (the test's)");
+      }
+      take(bytes);
+      long[] mine = {bytes};
+      return new com.modcron.node.MemoryLease() {
+        @Override
+        public long bytes() {
+          return mine[0];
+        }
+
+        @Override
+        public void grow(long more) {
+          take(more);
+          mine[0] += more;
+        }
+
+        @Override
+        public com.modcron.node.Attachment attachment(String name, String type, byte[] b) {
+          throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void close() {
+          held.addAndGet(-mine[0]);
+          mine[0] = 0;
+        }
+      };
+    }
+
+    @Override
+    public com.modcron.node.MemoryLease reserve(long bytes, java.time.Duration wait) {
+      return reserve(bytes);
+    }
+
+    private void take(long bytes) {
+      most.accumulateAndGet(held.addAndGet(bytes), Math::max);
+    }
+  }
+
+  SoarClient counted(Counted memory) {
+    return new SoarClient(TestHttp.plain(), soar.base(), java.time.Duration.ofSeconds(5), 1, w -> {}, memory);
+  }
+
+  /**
+   * A JSON answer larger than the 10 MB this client once read at most is read and parsed in room
+   * reserved for both first, and the room is given back once it is parsed.
+   */
+  @Test
+  void aJsonAnswerOfElevenMegabytesIsReadAndParsedInRoomReservedForIt() throws Exception {
+    byte[] big = ("{\"pad\":\"" + "x".repeat(11 << 20) + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    soar.on("GET", "/big", s -> new Reply(200, big, java.util.Map.of("Content-Type", "application/json")));
+    var memory = new Counted();
+    var j = counted(memory).call("GET", "/big", null, null, null);
+    assertThat(j.path("pad").asString()).hasSize(11 << 20);
+    assertThat(memory.most.get())
+        .isGreaterThanOrEqualTo(
+            com.modcron.node.MemoryEstimate.bytes(big.length)
+                + com.modcron.node.MemoryEstimate.jsonText(big.length));
+    assertThat(memory.held.get()).as("given back").isZero();
+  }
+
+  /** No room for an answer: a read is refused in the server's words; a write says it may have been done. */
+  @Test
+  void noRoomForAnAnswerIsRefusedAndAWriteSaysItMayHaveBeenCarriedOut() {
+    soar.on("GET", "/x", ok("{\"a\":1}"));
+    soar.on("POST", "/x", ok("{\"a\":1}"));
+    var memory = new Counted();
+    memory.refuse = true;
+    assertThatThrownBy(() -> counted(memory).call("GET", "/x", null, null, null))
+        .isInstanceOf(com.modcron.node.Overloaded.class)
+        .hasMessageContaining("the test's");
+    assertThatThrownBy(() -> counted(memory).call("POST", "/x", null, null, null))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("No working memory to read SOAR's answer now")
+        .hasMessageEndingWith(SoarClient.NOT_REPEATED);
+    assertThat(soar.requests("POST", "/x")).as("sent once, not again").hasSize(1);
   }
 }
