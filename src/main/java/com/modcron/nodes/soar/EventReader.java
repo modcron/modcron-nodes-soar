@@ -491,38 +491,77 @@ abstract class EventReader implements EventStream.Member {
   private volatile boolean handing;
 
   /**
-   * The node's own reading, on its thread. Whatever ends it unexpectedly, also an Error (a stack
-   * overflow, no memory), is told in the alarm, and after a wait it starts again from the saved
-   * place: this thread must not end while the node runs, or the node would listen to nothing,
-   * unsaid.
+   * The node's own reading, on its thread: this thread must not end while the node runs, or the
+   * node would listen to nothing, unsaid. What the reading throws is told in the alarm, and after
+   * a wait it starts again from the saved place; should anything end the thread otherwise (an
+   * {@link Error}, which goes on to the thread's end unchanged), the alarm says so and a fresh
+   * thread reads again after the wait.
    */
   private void run() {
-    while (!stopped) {
-      try {
-        read();
-        return;
-      } catch (RuntimeException | Error e) {
-        EventStream s = stream;
-        stream = null;
-        if (s != null) {
-          s.leave(this);
-        }
-        synchronized (this) {
-          queue.clear();
-          planned = saved;
-        }
+    boolean ended = false;
+    try {
+      while (!stopped) {
         try {
-          failed("Reading SOAR's events failed: " + Why.of(e), Trouble.OPERATOR, null);
-        } catch (RuntimeException | Error again) {
-          // not even the alarm: tried again after the wait all the same
-        }
-        try {
-          pause(EventStream.REFUSED_WAIT);
-        } catch (InterruptedException stopping) {
-          return;
+          read();
+          break;
+        } catch (RuntimeException e) {
+          stepOut();
+          try {
+            failed("Reading SOAR's events failed: " + Why.of(e), Trouble.OPERATOR, null);
+          } catch (RuntimeException notNow) {
+            // not even the alarm: tried again after the wait all the same
+          }
+          try {
+            pause(EventStream.REFUSED_WAIT);
+          } catch (InterruptedException stopping) {
+            break;
+          }
         }
       }
+      ended = true;
+    } finally {
+      if (!ended && !stopped) {
+        again();
+      }
     }
+  }
+
+  /** Leaves the stream and drops what it held, to start the reading again from the saved place. */
+  private void stepOut() {
+    EventStream s = stream;
+    stream = null;
+    if (s != null) {
+      s.leave(this);
+    }
+    synchronized (this) {
+      queue.clear();
+      planned = saved;
+    }
+  }
+
+  /** What the alarm says when the node's reading thread ended unexpectedly. */
+  static final String ENDED = EventStream.ENDED;
+
+  /** After the reading thread ended unexpectedly: the alarm, and a fresh thread after the wait. */
+  private void again() {
+    try {
+      stepOut();
+      failed(ENDED, Trouble.OPERATOR, null);
+    } catch (RuntimeException notNow) {
+      // the fresh thread says it again if the trouble stays
+    }
+    worker =
+        Thread.ofVirtual()
+            .name("soar-events-" + type())
+            .start(
+                () -> {
+                  try {
+                    pause(EventStream.REFUSED_WAIT);
+                  } catch (InterruptedException stopping) {
+                    return;
+                  }
+                  run();
+                });
   }
 
   private void read() {

@@ -169,8 +169,8 @@ class EventStreamUnknownEntriesTest {
 
   /**
    * An Error on the poll thread that every node of the service shares (here a stack overflow while
-   * one node is told that a poll worked) does not end that thread: the nodes are told, and the
-   * polls go on after the wait.
+   * one node is told that a poll worked) ends that thread, but the nodes are told, and a fresh
+   * thread polls again after the wait.
    */
   @Test
   void anErrorOnTheSharedPollThreadIsToldAndThePollsGoOn() {
@@ -198,8 +198,7 @@ class EventStreamUnknownEntriesTest {
     members.add(m);
     stream = EventStream.join(soar.service(), m, true);
     SoarGroupInTest.await(() -> fine.get() >= 2, "two good polls after the error");
-    assertThat(troubles).hasSize(1);
-    assertThat(troubles.get(0)).startsWith("Reading SOAR's events failed: ");
+    assertThat(troubles).containsExactly(EventStream.ENDED);
   }
 
   /**

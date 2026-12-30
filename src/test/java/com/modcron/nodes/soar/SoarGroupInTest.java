@@ -145,15 +145,15 @@ class SoarGroupInTest {
 
   /**
    * An Error on the node's own reading thread (here a stack overflow while a message is handed
-   * over) does not end the node's reading: the alarm says so, and after the wait it reads on from
-   * its saved place, so the message comes.
+   * over) ends that thread, but the alarm says so, and after the wait a fresh thread reads on from
+   * the saved place, so the message comes.
    */
   @Test
   void anErrorOnTheNodesOwnThreadIsToldAndTheReadingGoesOn() {
     Running r = started(config(List.of()));
     r.host().nextEmitError.set(new StackOverflowError());
     soar.post("g-1", "anna", "through the error");
-    await(() -> r.host().alarms.stream().anyMatch(a -> a.startsWith("Reading SOAR's events failed")), "the alarm");
+    await(() -> r.host().alarms.contains(EventReader.ENDED), "the alarm");
     await(() -> texts(r).contains("through the error"), "the message after the wait");
     await(() -> r.host().alarm == null, "the alarm cleared");
     assertThat(texts(r)).containsExactly("through the error");

@@ -598,7 +598,59 @@ final class EventStream {
     return Long.MAX_VALUE;
   }
 
+  /**
+   * The shared poll thread. It must not end while members are there, or every node of the stream
+   * would listen to nothing, unsaid: what a poll throws is told and the loop goes on, and should
+   * anything end the loop otherwise (an {@link Error}, which goes on to the thread's end
+   * unchanged), the nodes are told and a fresh thread polls again after the wait.
+   */
   private void run() {
+    boolean ended = false;
+    try {
+      poll();
+      ended = true;
+    } finally {
+      if (!ended) {
+        again();
+      }
+    }
+  }
+
+  /** After the poll thread ended unexpectedly: the nodes are told, and a fresh thread follows. */
+  private void again() {
+    List<Member> told;
+    lock.lock();
+    try {
+      if (thread != Thread.currentThread()) {
+        return;
+      }
+      told = new ArrayList<>(members);
+      thread =
+          Thread.ofVirtual()
+              .name("soar-events")
+              .unstarted(
+                  () -> {
+                    rest();
+                    run();
+                  });
+      thread.start();
+    } finally {
+      lock.unlock();
+    }
+    for (Member m : told) {
+      try {
+        m.trouble(ENDED);
+      } catch (RuntimeException notNow) {
+        // the fresh thread tells it again if the trouble stays
+      }
+    }
+  }
+
+  /** What the nodes are told when the poll thread ended unexpectedly. */
+  static final String ENDED =
+      "Reading SOAR's events ended unexpectedly; it starts again in a minute";
+
+  private void poll() {
     while (true) {
       List<Member> ready;
       lock.lock();
@@ -651,16 +703,12 @@ final class EventStream {
         // A member is being stopped: the server refuses its host's calls before the member has
         // left. The poll is every member's, so it goes on with the others.
         pauseForALeave();
-      } catch (RuntimeException | Error e) {
-        // Whatever it was, also an Error (a stack overflow, no memory for a page), this thread
-        // must not end: every node of the stream would listen to nothing, unsaid.
+      } catch (RuntimeException e) {
+        // Whatever it was, this thread must not end: the nodes would listen to nothing, unsaid.
         try {
           failed(ready, Trouble.OPERATOR, "Reading SOAR's events failed: " + Why.of(e), null);
         } catch (Stopping | TriggerDisabled s) {
           pauseForALeave();
-        } catch (RuntimeException | Error again) {
-          // Not even the alarm could be raised: the wait before the next try all the same.
-          rest();
         }
       }
     }
