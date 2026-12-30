@@ -180,6 +180,22 @@ class LimitTest {
     downloads512("request", "a,b", "file", "5", "unknown-length");
   }
 
+  /** Near the stop: two JSON answers of 9 MB at once, under the 10 MB, as the released plugin delivers them. */
+  @Test
+  void twoJsonAnswersOf9MbAtOnceForSoarRequestOn512MbAreBothDelivered() throws Exception {
+    downloads512("request", "a,b", "file", "9");
+  }
+
+  @Test
+  void twoJsonAnswersOf9MbWithNoLengthAtOnceForSoarRequestOn512MbAreBothDelivered() throws Exception {
+    downloads512("request", "a,b", "file", "9", "unknown-length");
+  }
+
+  @Test
+  void twoListReadsAtOnceForSoarActionOn512MbAreBothDelivered() throws Exception {
+    reads512("list", "a,b", "true");
+  }
+
   @Test
   void twoListReadsWithNoLengthAtOnceForSoarActionOn512MbAreBothDelivered() throws Exception {
     reads512("list", "a,b", "true", "unknown-length");
