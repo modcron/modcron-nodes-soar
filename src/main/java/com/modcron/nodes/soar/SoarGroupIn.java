@@ -362,6 +362,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     private JsonNode groupList() throws NodeError {
       try (KitHttp http =
               KitHttp.of(host, soar, com.modcron.node.TlsTrust.VERIFIED)
+                  .answerCap(Integration.OTHER_ANSWER_CAP)
                   .service(Integration.SOAR)
                   .timeout(Duration.ofSeconds(30))
                   .maxTries(1)

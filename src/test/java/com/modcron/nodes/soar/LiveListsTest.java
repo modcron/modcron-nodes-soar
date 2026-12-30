@@ -224,6 +224,18 @@ class LiveListsTest {
     assertThat(a.description()).contains("SOAR's type array, as JSON").endsWith("(in the body)");
   }
 
+  /** A list over 10 MB, the stop every other answer had as released, is refused in words. */
+  @Test
+  void aListOverTenMegabytesIsRefusedInWordsInTheForm() throws Exception {
+    soar.close();
+    soar = Recorded.standIn();
+    byte[] big = ("{\"ok\":true,\"bots\":[],\"pad\":\"" + "x".repeat(11 << 20) + "\"}")
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    soar.on("GET", Recorded.API + "/bots", new Reply(200, big, Map.of("Content-Type", "application/json")));
+    start(SoarIntegrationBot.class, Map.of("bot", "demo-bot", "sender", "demo-user", "text", "hi"));
+    assertThatThrownBy(() -> h.options("bot")).hasMessageContaining("larger than 10 MB");
+  }
+
   @Test
   void aRefusedKeyIsSaidInWordsInTheForm() {
     String wrong = "mck_ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";

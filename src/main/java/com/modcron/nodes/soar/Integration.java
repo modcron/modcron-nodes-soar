@@ -175,6 +175,8 @@ final class Integration {
         b.memory(prepaid).answerCap(prepaid.answerCap);
       } else if (answerCap > 0) {
         b.answerCap(answerCap).attachmentCap(MAX_FILE);
+      } else {
+        b.answerCap(OTHER_ANSWER_CAP);
       }
       return b.service(SOAR)
           .timeout(timeout)
@@ -627,6 +629,12 @@ final class Integration {
 
   /** The most bytes of SOAR's answer to a POST that waits for the bot's replies. */
   static final long WAIT_ANSWER_CAP = 2L * 1024 * 1024;
+
+  /**
+   * The most bytes of any other answer (checks, lists, addresses): 10 MB, the stop the plugin kit
+   * gave every answer before it had none by default, kept as released.
+   */
+  static final long OTHER_ANSWER_CAP = 10L * 1024 * 1024;
 
   /** What largest file SOAR takes by default (its 20 MB). */
   static final long MAX_FILE = 20L * 1024 * 1024;

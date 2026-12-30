@@ -67,6 +67,7 @@ final class LiveLists {
     try {
       http =
           KitHttp.builder(form.httpClient(TlsTrust.VERIFIED), Integration.base(s.url()))
+              .answerCap(Integration.OTHER_ANSWER_CAP)
               .service(Integration.SOAR)
               .timeout(LIMIT)
               .maxTries(1)
