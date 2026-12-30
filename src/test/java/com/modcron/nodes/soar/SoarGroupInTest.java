@@ -159,6 +159,22 @@ class SoarGroupInTest {
     assertThat(texts(r)).containsExactly("through the error");
   }
 
+  /** A stop during the wait after such an Error ends it: no fresh thread reads for the node. */
+  @Test
+  void aStopDuringTheWaitAfterAnErrorStartsNoFreshReading() throws Exception {
+    Running r = started(config(List.of()));
+    EventReader.testWait = Duration.ofSeconds(1);
+    r.host().nextEmitError.set(new StackOverflowError());
+    soar.post("g-1", "anna", "into the error");
+    await(() -> r.host().alarms.contains(EventReader.ENDED), "the alarm");
+    stop(r);
+    Thread.sleep(1500); // past the wait the stop ended
+    soar.post("g-1", "anna", "after the stop");
+    quiet();
+    assertThat(texts(r)).isEmpty();
+    await(() -> EventStream.running() == 0, "no stream left");
+  }
+
   /** None chosen: only a changed deploy can choose one, so the node says so and waits for it. */
   @Test
   void aNodeWithNoServiceChosenSaysSo() {

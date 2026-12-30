@@ -201,6 +201,41 @@ class EventStreamUnknownEntriesTest {
     assertThat(troubles).containsExactly(EventStream.ENDED);
   }
 
+  /** A member that leaves during the wait after such an Error ends it: no fresh thread polls. */
+  @Test
+  void aLeaveDuringTheWaitAfterAnErrorStartsNoFreshPoll() throws Exception {
+    EventStream.testWait = Duration.ofSeconds(1);
+    var fine = new java.util.concurrent.atomic.AtomicInteger();
+    var once = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var troubles = new CopyOnWriteArrayList<String>();
+    var h = new TestHost<SoarIntegrationDatatableIn.Config>(
+        new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    h.services.put("soar", soar.service());
+    var m =
+        new Fake(h, T, Set.of("orders"), true, 5) {
+          @Override
+          public void fine() {
+            if (once.getAndSet(false)) {
+              throw new StackOverflowError();
+            }
+            fine.incrementAndGet();
+          }
+
+          @Override
+          public void trouble(String words) {
+            troubles.add(words);
+          }
+        };
+    stream = EventStream.join(soar.service(), m, true);
+    SoarGroupInTest.await(() -> troubles.contains(EventStream.ENDED), "the nodes told");
+    int polls = soar.polls.size();
+    stream.leave(m);
+    Thread.sleep(1500); // past the wait the leave ended
+    assertThat(soar.polls.size()).isEqualTo(polls);
+    assertThat(fine.get()).isZero();
+    SoarGroupInTest.await(() -> EventStream.running() == 0, "no stream left");
+  }
+
   /**
    * A member that was not asked when SOAR said 'invoices' is unknown steps back in, still wanting
    * it: the next polls must not ask for it, and must still ask for the rest.
