@@ -884,7 +884,8 @@ class SoarDatatableInTest extends SoarTestBase {
     triedAt(h, 5, 300);
     failure = Reply.error(401, "bad key");
     h.advance(java.time.Duration.ofMinutes(15));
-    triedAt(h, 5, 600);
+    // The span is over and four are counted: one more stops it, a new count would not.
+    tick(h);
     assertThat(h.alarm).contains("has stopped polling");
   }
 
