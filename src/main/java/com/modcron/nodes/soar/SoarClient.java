@@ -444,6 +444,10 @@ final class SoarClient {
         try (java.io.InputStream in = response.body()) {
           data = into.read(in, length, maxBytes, limit);
         }
+      } else if (!idempotent(method)) {
+        // The answer to a write is read as before, not counted: it is sent already, and a
+        // refusal for want of room now would refuse what was done.
+        data = read(response.body(), maxBytes);
       } else {
         // JSON: read into room reserved for it, kept with the answer until it is parsed.
         room = new Downloads(memory, false);

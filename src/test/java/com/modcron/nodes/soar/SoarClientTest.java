@@ -444,9 +444,12 @@ class SoarClientTest extends SoarTestBase {
     assertThat(memory.held.get()).as("given back").isZero();
   }
 
-  /** No room for an answer: a read is refused in the server's words; a write says it may have been done. */
+  /**
+   * No room for an answer: a read is refused in the server's words; a write, sent already, reads
+   * its answer as before, uncounted, so nothing done is refused.
+   */
   @Test
-  void noRoomForAnAnswerIsRefusedAndAWriteSaysItMayHaveBeenCarriedOut() {
+  void noRoomForAnAnswerRefusesAReadButNotAWrite() {
     soar.on("GET", "/x", ok("{\"a\":1}"));
     soar.on("POST", "/x", ok("{\"a\":1}"));
     var memory = new Counted();
@@ -454,10 +457,7 @@ class SoarClientTest extends SoarTestBase {
     assertThatThrownBy(() -> counted(memory).call("GET", "/x", null, null, null))
         .isInstanceOf(com.modcron.node.Overloaded.class)
         .hasMessageContaining("the test's");
-    assertThatThrownBy(() -> counted(memory).call("POST", "/x", null, null, null))
-        .isInstanceOf(NodeError.class)
-        .hasMessageContaining("No working memory to read SOAR's answer now")
-        .hasMessageEndingWith(SoarClient.NOT_REPEATED);
-    assertThat(soar.requests("POST", "/x")).as("sent once, not again").hasSize(1);
+    assertThat(counted(memory).call("POST", "/x", null, null, null).path("a").asInt()).isEqualTo(1);
+    assertThat(soar.requests("POST", "/x")).as("sent once").hasSize(1);
   }
 }
