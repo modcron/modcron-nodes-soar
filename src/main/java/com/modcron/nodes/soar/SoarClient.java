@@ -482,7 +482,8 @@ final class SoarClient {
    * the service's SOAR address (the only host on the allow-list), stay under that address's own
    * path, hold no encoded slash or backslash ({@code %2f}, {@code %5c}, any case) and no backslash
    * in its path (as GOWA's plugin does: a proxy may decode them), and have no {@code .} or {@code
-   * ..} path segment (also written {@code %2e}, or with {@code ;...} after it). The error names the
+   * ..} path segment (also written {@code %2e}, or with {@code ;...} or {@code :...} after it, also
+   * written {@code %3b} or {@code %3a}). The error names the
    * scheme, host and port only: the path may hold a webhook secret.
    */
   void checkAddress(String url) throws NodeError {
@@ -520,10 +521,13 @@ final class SoarClient {
           "The path holds an encoded / or \\ (%2f, %5c) or a \\; SOAR paths never need one");
     }
     for (String segment : path.split("/", -1)) {
-      // A server or proxy may treat what follows ; as parameters (/..;/ is ..): compare what is
-      // before it.
-      int semi = segment.indexOf(';');
-      String d = (semi < 0 ? segment : segment.substring(0, semi)).replaceAll("(?i)%2e", ".");
+      // A server or proxy may treat what follows ; or : as parameters (/..;/ is ..), and may
+      // decode %3b and %3a first: compare what is before the first of them.
+      String d =
+          segment
+              .replaceAll("(?i)%3a|%3b", ";")
+              .replaceFirst("[;:].*", "")
+              .replaceAll("(?i)%2e", ".");
       if (d.equals(".") || d.equals("..")) {
         throw new NodeError("The path has a '" + d + "' segment; SOAR paths never need one");
       }

@@ -354,4 +354,23 @@ class SoarClientTest extends SoarTestBase {
           .hasMessageContaining("segment");
     }
   }
+
+  /**
+   * A dot segment followed by an encoded ; or by a : (also encoded) is still a dot segment: a proxy
+   * may decode %3b before the server cuts the parameters, and some servers cut at a : as well.
+   */
+  @Test
+  void aDotSegmentWithAnEncodedSemicolonOrAColonCannotLeaveTheBasePath() {
+    var c =
+        new SoarClient(TestHttp.plain(), "https://soar.example/soar", java.time.Duration.ofSeconds(5), 1, w -> {});
+    for (String path :
+        List.of("/..%3b/admin", "/..%3B/admin", "/%2e%2e%3bx/admin", "/..:/admin", "/..%3a/admin", "/.%3A/x")) {
+      assertThatThrownBy(() -> c.raw("GET", path, java.util.Map.of(), null, null, null))
+          .as(path)
+          .isInstanceOf(NodeError.class)
+          .hasMessageContaining("segment");
+    }
+    // A : inside an ordinary segment is left alone.
+    assertThat(c.pathOf("https://soar.example/soar/api/files/a:b")).isEqualTo("/api/files/a:b");
+  }
 }
