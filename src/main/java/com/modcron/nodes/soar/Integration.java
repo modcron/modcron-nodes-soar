@@ -631,8 +631,8 @@ final class Integration {
   static final long WAIT_ANSWER_CAP = 2L * 1024 * 1024;
 
   /**
-   * The most bytes of any other answer (checks, lists, addresses): 10 MB, the stop the plugin kit
-   * gave every answer before it had none by default, kept as released.
+   * The most bytes of any other answer (checks, lists, addresses): 10 MB, set here so that these
+   * answers keep the same stop whatever the plugin kit gives by default.
    */
   static final long OTHER_ANSWER_CAP = 10L * 1024 * 1024;
 
