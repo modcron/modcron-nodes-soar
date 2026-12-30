@@ -314,9 +314,9 @@ final class EventStream {
     /** SOAR answered a poll that named these entries: any it did not know before, it knows now. */
     default void known(Set<String> entries) {}
 
-    /** SOAR refused the key so often that the stream stopped polling; the words are for the alarm. */
-    default void stoppedPolling(String words) {
-      trouble(words);
+    /** SOAR refused the key; {@code why} is its answer in words. */
+    default void refused(String why) {
+      trouble(why);
     }
 
     /** A poll failed; the words are for its alarm and log. */
@@ -400,13 +400,8 @@ final class EventStream {
   private Ask polledAsk;
   private boolean wake;
   private int limit = startLimit;
-  /** Failed polls in a row, and how many of the last ones in a row were a refused key. */
+  /** Failed polls in a row. */
   private int tries;
-
-  private int refusals;
-
-  /** SOAR refused the key too often: no poll until a member joins (a reset or a deploy). */
-  private boolean gaveUp;
 
   /** No poll before this moment, after an answer that brought no events ({@link #floor}). */
   private long floorUntil = System.nanoTime();
@@ -420,8 +415,8 @@ final class EventStream {
   }
 
   /**
-   * Adds a member. A person may have mended something before a reset or a deploy, so what SOAR
-   * refused before is asked again now: the entries this member wants, and the key.
+   * Adds a member. A person may have mended something before a reset or a deploy, so the entries
+   * this member wants that SOAR did not know are asked again now.
    */
   private void add(Member m) {
     lock.lock();
@@ -434,8 +429,6 @@ final class EventStream {
         dropped.computeIfAbsent(m.type(), t -> new HashMap<>()).keySet().removeAll(m.entries());
         unknownSince.computeIfAbsent(m.type(), t -> new HashMap<>()).keySet().removeAll(m.entries());
       }
-      gaveUp = false;
-      refusals = 0;
       if (thread == null) {
         thread = Thread.ofVirtual().name("soar-events").start(this::run);
       }
@@ -662,7 +655,7 @@ final class EventStream {
         ready = new ArrayList<>();
         forgetOldUnknowns();
         for (Member m : members) {
-          if (m.ready() && !gaveUp) {
+          if (m.ready()) {
             ready.add(m);
           }
         }
@@ -1028,7 +1021,6 @@ final class EventStream {
         KitAnswer a = http.send(get)) {
       JsonNode j = OddAnswer.object(a, "its events", "events", true);
       tries = 0;
-      refusals = 0;
       throttledSince = 0;
       if (after != null && j.path("events").isEmpty()) {
         floorUntil = asked + Math.min(floor.toNanos(), Duration.ofSeconds(wait).toNanos());
@@ -1168,23 +1160,12 @@ final class EventStream {
   /** A poll failed: the members are told, and the wait before the next try is waited. */
   private void failed(List<Member> ready, Trouble kind, String words, Duration retryAfter) {
     tries++;
-    boolean stop;
-    lock.lock();
-    try {
-      refusals = kind == Trouble.SIGN_IN ? refusals + 1 : 0;
-      stop = refusals >= Trouble.REFUSALS_TO_STOP;
-      gaveUp = stop;
-    } finally {
-      lock.unlock();
-    }
-    if (stop) {
-      for (Member m : ready) {
-        m.stoppedPolling(STOPPED);
-      }
-      return;
-    }
     for (Member m : ready) {
-      m.trouble(words);
+      if (kind == Trouble.SIGN_IN) {
+        m.refused(words);
+      } else {
+        m.trouble(words);
+      }
     }
     // A refused key or request is not asked again sooner than it was before.
     idle(
@@ -1192,16 +1173,6 @@ final class EventStream {
             ? REFUSED_WAIT
             : kind.wait(tries, retryAfter));
   }
-
-  /**
-   * The alarm once the key was refused too often. Modcron shows the first 200 characters of an
-   * alarm: what brings the node back must be among them.
-   */
-  static final String STOPPED =
-      "SOAR refused the integration key "
-          + Trouble.REFUSALS_TO_STOP
-          + " times in a row, so this node has stopped polling. Put the right key in the service,"
-          + " then reset the node, or change and deploy its flow.";
 
   /** Waits out {@link #floor} after an answer without events; a change of members does not end it. */
   private void waitForFloor() {

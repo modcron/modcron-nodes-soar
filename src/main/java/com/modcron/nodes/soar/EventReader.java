@@ -80,9 +80,8 @@ abstract class EventReader implements EventStream.Member {
           + " minute). It keeps its place meanwhile and goes on from there, so nothing is missed."
           + " What a person must change (the capability switched off, named; a SOAR that is too"
           + " old; a service that is missing or has no address or key) raises the alarm, and the"
-          + " node keeps asking and goes on by itself once it is changed. Only a refused key (401) stops it: after five refusals in a row it stops"
-          + " polling, as more tries with a refused key can do harm. Correct the key in the"
-          + " service, then reset the node, or change and deploy its flow.";
+          + " node keeps asking and goes on by itself once it is changed. A refused key (401) does not stop it either: it tries again every minute,"
+          + " with the alarm raised, and takes a key corrected in the service by itself.";
 
   static final String NEWER =
       "This flow was last run by a newer SOAR plugin: update the plugin, or reset the node to"
@@ -287,8 +286,16 @@ abstract class EventReader implements EventStream.Member {
     return true;
   }
 
-  /** Called once when the node stops, after it left the stream. */
+  /**
+   * Called after the node left the stream: when it stops, and before it starts again with another
+   * key or address.
+   */
   protected void left() {}
+
+  /** Whether the node is stopping for good. */
+  protected final boolean isStopped() {
+    return stopped;
+  }
 
   /** What it wants, as {@link #resolve} found it: null for every one. */
   protected final synchronized Set<String> wantedEntries() {
@@ -341,21 +348,27 @@ abstract class EventReader implements EventStream.Member {
 
   // Failures while starting, on the node's thread only.
   private int startTries;
-  private int startRefusals;
   private Duration startWait = Duration.ZERO;
-  private boolean refusedForGood;
+
+  /** SOAR refuses the key: the node watches its service for another one. */
+  private volatile boolean keyRefused;
+
+  /** How often a node waiting to start with a refused key looks at its service. */
+  private static final Duration keyLook = Duration.ofSeconds(5);
 
   /**
    * A step of the start failed: the alarm says so, and the step is tried again after the wait for
-   * this kind of failure. A key refused too often is not tried again.
+   * this kind of failure.
    */
   protected final void failed(String words, Trouble kind, Duration retryAfter) {
     startTries++;
-    startRefusals = kind == Trouble.SIGN_IN ? startRefusals + 1 : 0;
-    refusedForGood = startRefusals >= Trouble.REFUSALS_TO_STOP;
     startWait =
         kind == Trouble.SIGN_IN ? EventStream.REFUSED_WAIT : kind.wait(startTries, retryAfter);
-    trouble(refusedForGood ? EventStream.STOPPED : words);
+    if (kind == Trouble.SIGN_IN) {
+      refused(words);
+    } else {
+      trouble(words);
+    }
   }
 
   /** A step of the start that may be tried again. */
@@ -363,7 +376,10 @@ abstract class EventReader implements EventStream.Member {
     boolean done() throws InterruptedException;
   }
 
-  /** Tries a step until it is done; false when the node stopped, or the key was refused for good. */
+  /**
+   * Tries a step until it is done; false when the node stopped, or its service has another key or
+   * address (the start then begins again with that).
+   */
   private boolean untilDone(Step step) throws InterruptedException {
     while (!stopped) {
       if (step.done()) {
@@ -371,12 +387,58 @@ abstract class EventReader implements EventStream.Member {
       }
       // It is not starting: its alarm says what it waits for.
       StatusLine.state(host, null);
-      if (refusedForGood) {
-        return false;
+      if (!keyRefused) {
+        pause(startWait);
+        continue;
       }
-      pause(startWait);
+      for (Duration left = startWait; left.isPositive(); left = left.minus(keyLook)) {
+        pause(left.compareTo(keyLook) < 0 ? left : keyLook);
+        if (serviceChanged()) {
+          return false;
+        }
+      }
     }
     return false;
+  }
+
+  /** Whether, the key being refused, the service now has another key or address. */
+  private boolean serviceChanged() {
+    if (!keyRefused) {
+      return false;
+    }
+    try {
+      return !Integration.service(host, serviceName()).equals(service);
+    } catch (NodeError unusable) {
+      return false; // nothing to try: it goes on as it is
+    }
+  }
+
+  /**
+   * Takes the service as it is now: out of the old key's stream and whatever it held under the old
+   * key, then on from the saved place.
+   */
+  private void takeNewService() {
+    SoarIntegrationService now;
+    try {
+      now = Integration.service(host, serviceName());
+    } catch (NodeError changedAgain) {
+      return;
+    }
+    stepOut();
+    left();
+    startTries = 0;
+    String base = Integration.base(now.url());
+    synchronized (this) {
+      ready = false;
+      if (!base.equals(soar)) {
+        saved = EventStream.Position.FRESH; // a place means nothing on another SOAR
+        planned = saved;
+        behind.clear();
+      }
+    }
+    service = now;
+    soar = base;
+    host.log().info("The key or address of the service '" + serviceName() + "' changed: trying again");
   }
 
   void start() {
@@ -566,8 +628,20 @@ abstract class EventReader implements EventStream.Member {
 
   private void read() {
     try {
+      while (!stopped && follow()) {
+        takeNewService();
+      }
+    } catch (InterruptedException | Stopped e) {
+      // stopping
+    } catch (TriggerDisabled e) {
+      // a replaced instance: the new one goes on from the saved place
+    }
+  }
+
+  /** Starts on the service and takes its events; true when the service has another key now. */
+  private boolean follow() throws InterruptedException {
       if (!untilDone(this::check) || !untilDone(this::admit) || !untilDone(this::resolve)) {
-        return;
+        return !stopped; // else the service changed
       }
       if (startTries > 0) {
         fine(); // what failed while starting works now; the poll says what does not
@@ -576,7 +650,7 @@ abstract class EventReader implements EventStream.Member {
         ready = entries == null || !entries.isEmpty();
       }
       if (stopped) {
-        return;
+        return false;
       }
       boolean wildcard = false;
       if (EventStream.RECORD.equals(type()) && wantedEntries() == null) {
@@ -594,7 +668,7 @@ abstract class EventReader implements EventStream.Member {
       stream = EventStream.join(service, this, wildcard);
       if (stopped) {
         stream.leave(this);
-        return;
+        return false;
       }
       if (!position().fresh()) {
         StatusLine.state(host, LISTENING);
@@ -610,12 +684,11 @@ abstract class EventReader implements EventStream.Member {
           lookUpAgain();
           stepBackIn();
         }
+        if (serviceChanged()) {
+          return true;
+        }
       }
-    } catch (InterruptedException | Stopped e) {
-      // stopping
-    } catch (TriggerDisabled e) {
-      // a replaced instance: the new one goes on from the saved place
-    }
+      return false;
   }
 
   /** A name SOAR's list did not have is looked up again now and then: it may be there by now. */
@@ -1310,9 +1383,23 @@ abstract class EventReader implements EventStream.Member {
   }
 
   @Override
-  public void stoppedPolling(String words) {
-    StatusLine.state(host, null);
-    trouble(words);
+  public void refused(String why) {
+    String words =
+        "The sign-in at "
+            + serviceName()
+            + " is still being refused; the trigger tries again every minute. Correct the"
+            + " integration key in Settings \u203a Services. ("
+            + why
+            + ")";
+    boolean begins = !keyRefused;
+    keyRefused = true;
+    synchronized (this) {
+      troubleWords = words;
+    }
+    if (begins) {
+      host.log().warn(words); // once, not at every try
+    }
+    showAlarm();
   }
 
   @Override
@@ -1340,6 +1427,10 @@ abstract class EventReader implements EventStream.Member {
       was = troubleWords != null || checkAlarm;
       troubleWords = null;
       checkAlarm = false;
+    }
+    if (keyRefused) {
+      keyRefused = false;
+      host.log().info("The sign-in at " + serviceName() + " is no longer refused");
     }
     if (was) {
       host.log().info("SOAR's events can be read again");

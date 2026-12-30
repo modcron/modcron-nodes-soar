@@ -209,27 +209,74 @@ class KeepsTryingTest {
 
   // ---- a refused key ----
 
+  /** The releases before the stop never gave up on a refused key; an update must not. */
   @Test
-  void aRefusedKeyIsAskedWithFiveTimesThenNotUntilANodeIsResetWhichBringsAllBack() {
-    var one = listening("g-1");
+  void aRefusedKeyIsTriedForEverAndSaidOnce() {
+    var h = listening("g-1");
     int from = soar.polls.size();
     soar.instead.put("/events", new Instead(401, "{\"ok\":false,\"error\":\"invalid integration key\"}"));
-    await(() -> one.alarm != null && one.alarm.contains("has stopped polling"), "it stops");
-    int asked = soar.polls.size();
-    assertThat(asked - from).as("the poll under way is not refused").isBetween(5, 6);
-    quiet();
-    assertThat(soar.polls).as("no sign-in more").hasSize(asked);
-    assertThat(one.alarm).as("shown whole").hasSizeLessThan(200).contains("reset the node, or change and deploy its flow");
-    assertThat(one.statusTexts).last().isEqualTo("(cleared)");
-    assertThat(one.failures).isEmpty();
+    await(() -> soar.polls.size() >= from + 9, "more than five refusals");
+    assertThat(h.alarm)
+        .startsWith(
+            "The sign-in at soar is still being refused; the trigger tries again every minute."
+                + " Correct the integration key in Settings \u203a Services.");
     soar.instead.clear();
     soar.post("g-1", "anna", "meanwhile");
+    await(() -> h.emitted.size() == 1 && h.alarm == null, "it goes on by itself");
+    assertThat(texts(h)).containsExactly("meanwhile");
+    assertThat(h.logLines).filteredOn(l -> l.startsWith("warn: The sign-in at soar")).hasSize(1);
+    assertThat(h.logLines).filteredOn(l -> l.contains("is no longer refused")).hasSize(1);
+    assertThat(h.failures).isEmpty();
+  }
+
+  /** A key corrected in the service once needed a reset: the poll kept the one it started with. */
+  @Test
+  void aKeyCorrectedInTheServiceIsTakenWithoutAResetAndNothingIsLostOrSentTwice() {
+    var one = listening("g-1");
+    var two = listening("g-2");
+    soar.post("g-1", "anna", "before");
+    await(() -> one.emitted.size() == 1, "the message before");
+    soar.key = "mck_second-key";
+    await(() -> one.alarm != null && two.alarm != null, "both say it");
+    soar.post("g-1", "anna", "for one");
+    soar.post("g-2", "anna", "for two");
+    one.services.put("soar", soar.service("mck_still-wrong"));
+    two.services.put("soar", soar.service("mck_still-wrong"));
+    await(() -> soar.keysSent.stream().filter("mck_still-wrong"::equals).count() >= 7, "more tries");
+    one.services.put("soar", soar.service("mck_second-key"));
+    two.services.put("soar", soar.service("mck_second-key"));
+    await(() -> one.emitted.size() == 2 && two.emitted.size() == 1, "what came meanwhile");
+    await(() -> one.alarm == null && two.alarm == null, "the alarms end");
     quiet();
-    assertThat(soar.polls).as("not by itself").hasSize(asked);
-    var two = group("g-2");
-    awaitListening(two);
-    await(() -> one.emitted.size() == 1 && one.alarm == null, "the first node is back too");
+    assertThat(texts(one)).containsExactly("before", "for one");
+    assertThat(texts(two)).containsExactly("for two");
     assertThat(one.statusTexts).last().isEqualTo("Listening");
+  }
+
+  /** The same while the node is still starting, where SOAR Bot In also holds its address. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"group, false", "address, false", "group, true", "address, true"})
+  void aNodeThatStartsWithARefusedKeyStartsOnceTheKeyIsCorrected(String node, boolean listeningFirst) {
+    soar.adminAddress("ticket-intake", true);
+    if (!listeningFirst) {
+      soar.key = "mck_second-key";
+    }
+    TestHost<?> h =
+        node.equals("group")
+            ? group("g-1")
+            : start(
+                new SoarIntegrationBotIn(),
+                new SoarIntegrationBotIn.Config("soar", "ticket-intake", null),
+                Map.of());
+    if (listeningFirst) {
+      awaitListening(h);
+      soar.key = "mck_second-key";
+    }
+    await(() -> h.alarm != null && h.alarm.contains("is still being refused"), "the alarm");
+    Integration.Shared.forget();
+    h.services.put("soar", soar.service("mck_second-key"));
+    await(() -> soar.keysSent.contains("mck_second-key") && h.alarm == null, "it goes on");
+    assertThat(h.failures).isEmpty();
   }
 
   // ---- the service's one poll ----
@@ -274,18 +321,6 @@ class KeepsTryingTest {
     soar.post("g-2", "anna", "after");
     await(() -> texts(other).contains("after"), "the other node goes on");
     await(() -> other.alarm == null, "no alarm is left");
-  }
-
-  /** Five in a row: with another answer in between, SOAR took the key or was not asked about it. */
-  @Test
-  void refusalsWithAnotherTroubleBetweenThemAreNotInARow() {
-    var h = listening("g-1");
-    soar.nextStatuses.addAll(List.of(401, 401, 401, 401, 503, 401, 401, 401, 401));
-    await(() -> soar.nextStatuses.isEmpty(), "all of them");
-    soar.post("g-1", "anna", "after");
-    await(() -> h.emitted.size() == 1, "it goes on by itself");
-    await(() -> h.alarm == null, "the alarm's end");
-    assertThat(h.alarms).noneMatch(a -> a.contains("has stopped polling"));
   }
 
   // ---- what SOAR does not know ----
@@ -952,10 +987,10 @@ class KeepsTryingTest {
     assertThat(h.sleeps).isEmpty();
   }
 
-  /** Counted as calls, not as tries: each call with a refused key is a sign-in. */
+  /** Each call with a refused key is a sign-in, and the releases before the stop made them too. */
   @ParameterizedTest(name = "refused: {0}")
   @CsvSource({"/", "/addresses"})
-  void aKeyRefusedAsANodeStartsIsSentFiveTimesAndTheAlarmSaysItStopped(String calls) {
+  void aKeyRefusedAsANodeStartsIsTriedOnAndSaid(String calls) {
     soar.instead.put(calls, new Instead(401, "{\"ok\":false}"));
     long kept = Addresses.FAILED_FOR;
     Addresses.FAILED_FOR = 0;
@@ -965,12 +1000,14 @@ class KeepsTryingTest {
             new SoarIntegrationBotIn(),
             new SoarIntegrationBotIn.Config("soar", "ticket-intake", null),
             Map.of());
-    await(() -> h.alarm != null && h.alarm.contains("has stopped polling"), "it stops");
-    quiet();
-    assertThat(h.alarm).contains("has stopped polling");
-    // SOAR's capabilities are shared for some seconds, a failure too: fewer calls than tries here.
-    assertThat(soar.insteadGiven.get()).isBetween(calls.equals("/") ? 1 : 5, 5);
-    assertThat(soar.polls).isEmpty();
+    await(() -> h.alarm != null && h.alarm.contains("is still being refused"), "the alarm");
+    if (calls.equals("/addresses")) {
+      await(() -> soar.insteadGiven.get() >= 8, "more than five tries");
+    }
+    soar.instead.clear();
+    Integration.Shared.forget();
+    awaitListening(h);
+    await(() -> h.alarm == null, "the alarm's end");
   }
 
   @Test

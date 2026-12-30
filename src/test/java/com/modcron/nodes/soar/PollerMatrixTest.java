@@ -44,7 +44,7 @@ class PollerMatrixTest {
   enum Expect {
     /** Cannot reach SOAR: enabled, no crash, the alarm raised; on recovery it ends, item sent. */
     OUTAGE,
-    /** Key refused: the alarm at once, five polls, then none until a reset. */
+    /** Key refused: the alarm at once, tries for the released span, then none while it stays. */
     SIGN_IN,
     /** Disabled: nothing happens; after enabling, the item is sent. */
     DISABLED
@@ -134,7 +134,8 @@ class PollerMatrixTest {
         }
         boolean alarmDuring = false;
         String pluginAlarmDuring = null;
-        for (int i = 0; i < 7; i++) {
+        // At 60 s a refused key is given up on after 16 intervals and 331 s.
+        for (int i = 0; i < (c.expect() == Expect.SIGN_IN ? 30 : 7); i++) {
           h.advance(ADVANCE);
           settle(h);
           alarmDuring |= h.alarm() != null;

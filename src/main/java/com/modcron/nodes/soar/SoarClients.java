@@ -53,6 +53,19 @@ final class SoarClients {
     return new SoarClient(Http.of(host.httpClient()), url.strip(), timeout, 5, sleeper != null ? sleeper : wait);
   }
 
+  /** The SOAR address and the secret a node signs in with, to tell whether either changed. */
+  static String credentials(NodeHost<?> host, String service, String name, String what)
+      throws NodeError {
+    if (service == null || service.isBlank()) {
+      throw new NodeError("No service is chosen");
+    }
+    SoarService svc = host.service(service.strip(), SoarService.class);
+    if (svc == null || svc.url() == null) {
+      throw new NodeError("The service " + service.strip() + " has no server address");
+    }
+    return svc.url().strip() + "\n" + secret(host, name, what);
+  }
+
   /** The value of the secret a field names. Its value is never put in a message. */
   static String secret(NodeHost<?> host, String name, String what) throws NodeError {
     if (name == null || name.isBlank()) {

@@ -184,6 +184,16 @@ final class FakeEvents implements AutoCloseable {
     return "http://127.0.0.1:" + server.getAddress().getPort();
   }
 
+  /** The one key the stand-in takes. */
+  volatile String key = KEY;
+
+  /** The keys sent with each poll of the events, in order. */
+  final java.util.List<String> keysSent = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  SoarIntegrationService service(String with) {
+    return new SoarIntegrationService(base(), with);
+  }
+
   SoarIntegrationService service() {
     return new SoarIntegrationService(base(), KEY);
   }
@@ -308,7 +318,10 @@ final class FakeEvents implements AutoCloseable {
   private void handle(HttpExchange ex) throws IOException {
     try {
       String path = ex.getRequestURI().getRawPath();
-      if (!("Bearer " + KEY).equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+      if (ex.getRequestURI().getPath().endsWith("/events")) {
+        keysSent.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")).replace("Bearer ", ""));
+      }
+      if (!("Bearer " + key).equals(ex.getRequestHeaders().getFirst("Authorization"))) {
         send(ex, 401, "{\"ok\":false,\"error\":\"invalid integration key\"}");
         return;
       }

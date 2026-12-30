@@ -6,9 +6,10 @@ import java.time.Duration;
 
 /**
  * What a trigger does after a call to SOAR that failed, by the kind of failure. Only a refused key
- * ends the trying: more tries with it can do harm (a server or a proxy in front of it may lock
- * the caller out). Everything else is tried again for ever, with the node's alarm raised, so a
- * trigger comes back by itself whatever the cause was.
+ * can end the trying, and only for a trigger that polls at a short interval ({@link SoarPoller}):
+ * more tries with it can do harm (a server or a proxy in front of it may lock the caller out).
+ * Everything else is tried again for ever, with the node's alarm raised, so a trigger comes back
+ * by itself whatever the cause was.
  */
 enum Trouble {
   /** No connection, or no whole answer: it costs little to try, so it is tried often. */
@@ -26,7 +27,10 @@ enum Trouble {
   /** SOAR refused the key (401). */
   SIGN_IN(Duration.ofMinutes(1));
 
-  /** After this many refusals of the key in a row a trigger stops trying. */
+  /**
+   * The fewest refusals after which a trigger that polls at an interval may stop trying (see
+   * {@link ReleasedSpan}).
+   */
   static final int REFUSALS_TO_STOP = 5;
 
   /** The longest wait between two tries. */

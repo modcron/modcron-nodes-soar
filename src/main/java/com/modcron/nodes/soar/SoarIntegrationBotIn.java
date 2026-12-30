@@ -258,7 +258,7 @@ public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Co
 
     @Override
     protected synchronized void left() {
-      closed = true;
+      closed = isStopped(); // else it takes its address again, with another key
       if (taken) {
         taken = false;
         Addresses.release(service, address, this);

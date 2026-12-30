@@ -9,6 +9,8 @@ import com.modcron.nodes.soar.FakeSoar.Reply;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.Test;
 
 class SoarDatatableInTest extends SoarTestBase {
@@ -183,7 +185,8 @@ class SoarDatatableInTest extends SoarTestBase {
       new SoarDatatableIn().start(h2);
       tick(h2);
       assertThat(h2.alarm).contains("SOAR answered 401: bad key").doesNotContain("stopped");
-      for (int i = 1; i < Trouble.REFUSALS_TO_STOP; i++) {
+      for (int i = 0; i < 40; i++) {
+        h2.advance(java.time.Duration.ofSeconds(30));
         tick(h2);
       }
       assertThat(h2.alarm).contains("has stopped polling");
@@ -762,7 +765,129 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(h.failures).isEmpty();
   }
 
-  /** More tries with a refused key can do harm: after five there is not one more by itself. */
+  /** A node whose key is refused, ticked at every interval for {@code seconds}; tries' offsets. */
+  private java.util.List<Long> triedAt(TestHost<?> h, int interval, int seconds) {
+    var at = new java.util.ArrayList<Long>();
+    for (int t = 0; t <= seconds; t += interval) {
+      int before = soar.requests("GET", ROWS).size();
+      tick(h);
+      if (soar.requests("GET", ROWS).size() > before) {
+        at.add((long) t);
+      }
+      h.advance(java.time.Duration.ofSeconds(interval));
+    }
+    return at;
+  }
+
+  private TestHost<SoarDatatableIn.Config> refused(SoarDatatableIn node, int interval)
+      throws Exception {
+    serve();
+    rows("[]");
+    var h = host(new SoarDatatableIn.Config("soar", "tasks", "key", "all", interval, "from-now"));
+    node.start(h);
+    tick(h);
+    failure = Reply.error(401, "bad key");
+    return h;
+  }
+
+  /**
+   * The releases that failed the node went on for 16 intervals and 331 s; stopping after five
+   * polls in a row was sooner than that.
+   */
+  @ParameterizedTest(name = "every {0} s")
+  @CsvSource({"5, 411", "10, 491", "60, 1291", "149, 2715"})
+  void aRefusedKeyIsTriedNoLessLongThanReleasedThenNotWhileItStays(int interval, int span)
+      throws Exception {
+    var h = refused(new SoarDatatableIn(), interval);
+    var at = triedAt(h, interval, span + 40 * interval);
+    assertThat(at).hasSizeBetween(5, 6);
+    assertThat(at.get(1)).as("the first retry after one interval").isEqualTo(interval);
+    assertThat(at.getLast() - at.getFirst()).isBetween((long) span, (long) span + 3 * interval);
+    assertThat(h.alarm)
+        .isEqualTo(
+            "SOAR refused the table key "
+                + at.size()
+                + " times, so this node has stopped polling. Correct the key; it then goes on by"
+                + " itself. If the key is right, reset the node.")
+        .hasSizeLessThan(200);
+    assertThat(h.failures).isEmpty();
+  }
+
+  @Test
+  void fromAnIntervalOf150SecondsARefusedKeyIsTriedForEverAndSaidOnce() throws Exception {
+    var h = refused(new SoarDatatableIn(), 150);
+    assertThat(triedAt(h, 150, 150 * 29)).hasSize(30);
+    assertThat(h.alarm)
+        .startsWith(
+            "The sign-in at soar is still being refused; the trigger tries again every 150"
+                + " seconds. Correct the table key.");
+    assertThat(h.logLines).filteredOn(l -> l.startsWith("warn: The sign-in at soar")).hasSize(1);
+    failure = null;
+    tick(h);
+    assertThat(h.alarm).isNull();
+    assertThat(h.logLines).filteredOn(l -> l.contains("is no longer refused")).hasSize(1);
+  }
+
+  @Test
+  void aKeyCorrectedBetweenTwoTriesIsTriedAtTheNextTick() throws Exception {
+    var h = refused(new SoarDatatableIn(), 60);
+    triedAt(h, 60, 120); // two refusals: the next is minutes away
+    int before = soar.requests("GET", ROWS).size();
+    failure = null;
+    h.secrets.put("key", "KEY-456");
+    tick(h);
+    assertThat(soar.requests("GET", ROWS)).hasSize(before + 1);
+    assertThat(h.alarm).isNull();
+  }
+
+  @Test
+  void aStoppedTriggerGoesOnByItselfOnceTheKeyIsChangedAndAWrongOneGetsItsOwnTries()
+      throws Exception {
+    var h = refused(new SoarDatatableIn(), 5);
+    triedAt(h, 5, 600);
+    int stopped = soar.requests("GET", ROWS).size();
+    h.secrets.put("key", "KEY-still-wrong");
+    var at = triedAt(h, 5, 600);
+    assertThat(at).hasSizeBetween(5, 6);
+    assertThat(soar.requests("GET", ROWS)).hasSize(stopped + at.size());
+    failure = null;
+    rows("[" + row(1, "a", 1) + "]");
+    h.secrets.put("key", "KEY-right");
+    tick(h);
+    tick(h);
+    assertThat(events(h)).containsExactly("entered:1");
+    assertThat(h.alarm).isNull();
+  }
+
+  /** A stopped trigger whose key was right all along comes back by a poll by hand. */
+  @Test
+  void aPollByHandThatWorksEndsTheStop() throws Exception {
+    var node = new SoarDatatableIn();
+    var h = refused(node, 5);
+    triedAt(h, 5, 600);
+    failure = null;
+    int stopped = soar.requests("GET", ROWS).size();
+    tick(h);
+    assertThat(soar.requests("GET", ROWS)).as("not by itself").hasSize(stopped);
+    node.trigger(h, null);
+    assertThat(h.alarm).isNull();
+    tick(h);
+    assertThat(soar.requests("GET", ROWS)).hasSize(stopped + 2);
+  }
+
+  /** An outage says nothing about the key: the refusals before it stay counted. */
+  @Test
+  void anOutageBetweenRefusalsDoesNotStartTheCountAgain() throws Exception {
+    var h = refused(new SoarDatatableIn(), 5);
+    triedAt(h, 5, 300);
+    failure = Reply.error(503, "down");
+    triedAt(h, 5, 300);
+    failure = Reply.error(401, "bad key");
+    h.advance(java.time.Duration.ofMinutes(15));
+    triedAt(h, 5, 600);
+    assertThat(h.alarm).contains("has stopped polling");
+  }
+
   @Test
   void aRefusedKeyIsTriedFiveTimesThenNeverAgainUntilAPollByHandWorks() throws Exception {
     serve();

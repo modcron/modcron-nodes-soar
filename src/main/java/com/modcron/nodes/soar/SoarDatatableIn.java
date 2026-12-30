@@ -124,7 +124,12 @@ public class SoarDatatableIn
     Config c = host.config();
     stopped = false;
     poller =
-        new SoarPoller(host, c.service(), c.intervalSeconds(), client -> poll(host, c, client));
+        new SoarPoller(
+            host,
+            c.service(),
+            c.intervalSeconds(),
+            () -> SoarClients.credentials(host, c.service(), c.secret(), "table key"),
+            client -> poll(host, c, client));
     poller.start();
   }
 
