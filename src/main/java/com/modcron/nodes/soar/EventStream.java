@@ -651,14 +651,27 @@ final class EventStream {
         // A member is being stopped: the server refuses its host's calls before the member has
         // left. The poll is every member's, so it goes on with the others.
         pauseForALeave();
-      } catch (RuntimeException e) {
-        // Whatever it was, this thread must not end: the nodes would listen to nothing, unsaid.
+      } catch (RuntimeException | Error e) {
+        // Whatever it was, also an Error (a stack overflow, no memory for a page), this thread
+        // must not end: every node of the stream would listen to nothing, unsaid.
         try {
           failed(ready, Trouble.OPERATOR, "Reading SOAR's events failed: " + Why.of(e), null);
         } catch (Stopping | TriggerDisabled s) {
           pauseForALeave();
+        } catch (RuntimeException | Error again) {
+          // Not even the alarm could be raised: the wait before the next try all the same.
+          rest();
         }
       }
+    }
+  }
+
+  /** Waits as after a refused poll, without a word; a change of members or a stop ends it. */
+  private void rest() {
+    try {
+      idle(REFUSED_WAIT);
+    } catch (Stopping s) {
+      // looked at again by the caller
     }
   }
 

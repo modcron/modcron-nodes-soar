@@ -26,7 +26,7 @@ class EventStreamUnknownEntriesTest {
   EventStream stream;
 
   /** A member whose readiness and entries the test sets. */
-  static final class Fake implements EventStream.Member {
+  static class Fake implements EventStream.Member {
     final TestHost<?> host;
     final String type;
     final Set<String> entries;
@@ -165,6 +165,41 @@ class EventStreamUnknownEntriesTest {
 
   void awaitPolls(int atLeast) {
     SoarGroupInTest.await(() -> soar.polls.size() >= atLeast, atLeast + " polls");
+  }
+
+  /**
+   * An Error on the poll thread that every node of the service shares (here a stack overflow while
+   * one node is told that a poll worked) does not end that thread: the nodes are told, and the
+   * polls go on after the wait.
+   */
+  @Test
+  void anErrorOnTheSharedPollThreadIsToldAndThePollsGoOn() {
+    var told = new CopyOnWriteArrayList<String>();
+    var fine = new java.util.concurrent.atomic.AtomicInteger();
+    var once = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var h = new TestHost<SoarIntegrationDatatableIn.Config>(
+        new SoarIntegrationDatatableIn.Config("soar", null, null, List.of(), false));
+    h.services.put("soar", soar.service());
+    var m =
+        new Fake(h, T, Set.of("orders"), true, 5) {
+          @Override
+          public void fine() {
+            if (once.getAndSet(false)) {
+              throw new StackOverflowError();
+            }
+            fine.incrementAndGet();
+          }
+
+          @Override
+          public void trouble(String words) {
+            told.add(words);
+          }
+        };
+    members.add(m);
+    stream = EventStream.join(soar.service(), m, true);
+    SoarGroupInTest.await(() -> fine.get() >= 2, "two good polls after the error");
+    assertThat(told).hasSize(1);
+    assertThat(told.get(0)).startsWith("Reading SOAR's events failed: ");
   }
 
   /**
