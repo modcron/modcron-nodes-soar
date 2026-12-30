@@ -142,7 +142,28 @@ class StreamedBodyTest {
               .start()) {
         h.send("{}");
         assertThat(h.nextError().error().what())
-            .contains("larger than")
+            .contains("larger than 2 MB")
+            .contains("may or may not have been carried out");
+        assertThat(soar.requests("POST", Recorded.API + "/bots/demo-bot/messages")).hasSize(1);
+      }
+    }
+  }
+
+  /** The answer to a send that does not wait is read up to 64 KB, as the README says. */
+  @Test
+  void aSendAnswerOverItsCapSaysTheMessageMayHaveBeenCarriedOut() throws Exception {
+    try (FakeSoar soar = Recorded.standIn()) {
+      String big =
+          "{\"ok\":true,\"seq\":9,\"pad\":\"" + "x".repeat((int) Integration.SEND_ANSWER_CAP) + "\"}";
+      soar.on("POST", Recorded.API + "/bots/demo-bot/messages", FakeSoar.Reply.ok(big));
+      try (NodeHarness h =
+          NodeHarness.of(SoarIntegrationBot.class)
+              .config(Map.of("service", "soar", "bot", "demo-bot", "sender", "demo-user", "text", "hi"))
+              .service("soar", new SoarIntegrationService(soar.base(), Recorded.KEY))
+              .start()) {
+        h.send("{}");
+        assertThat(h.nextError().error().what())
+            .contains("larger than 65536 bytes")
             .contains("may or may not have been carried out");
         assertThat(soar.requests("POST", Recorded.API + "/bots/demo-bot/messages")).hasSize(1);
       }
