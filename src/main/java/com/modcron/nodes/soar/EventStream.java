@@ -122,7 +122,7 @@ final class EventStream {
   static volatile int startLimit = MAX_LIMIT;
 
   /**
-   * The most bytes of one answer: 2 MB, as for SOAR Action's reads, so the smallest server can read
+   * The most bytes of one answer: 2 MB, as for SOAR Action's reads, so a small server can read
    * and parse it.
    */
   static final long ANSWER_CAP = 2L * 1024 * 1024;

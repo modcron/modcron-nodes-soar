@@ -14,7 +14,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
+ * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB: a small
  * server: SOAR Action nodes each run a read at once, in a real engine with working memory sized as
  * a server sizes it ({@link SmallServer}). {@code list}: {@code instance.list-bots}, answered with
  * the recorded bot list made just under the read's 2 MB cap ({@link #LIST_BYTES}); {@code file}: {@code instance.file},

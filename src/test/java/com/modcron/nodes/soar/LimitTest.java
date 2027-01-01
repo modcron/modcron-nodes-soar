@@ -9,7 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * The limit test: on the smallest server (a 128 MB heap, working memory as a server sizes it), two
+ * The limit test: on a small server (a 128 MB heap, working memory as a server sizes it), two
  * SOAR Bot (integration) nodes wait at once, each for 1 MB of replies, and each ends in a result or
  * a refusal in words, never an exit; and SOAR Bot (integration) sending attachments at the limit:
  * one 19 MB file (just under SOAR's 20 MB), delivered as a result (the files sent leave the

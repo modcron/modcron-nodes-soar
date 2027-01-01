@@ -23,7 +23,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
+ * The limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB: a small
  * server: in a real engine with working memory sized as a server sizes it ({@link SmallServer}),
  * two SOAR Bot (integration) nodes wait at once, each for a reply of 1 MB (16 replies of 64 KB,
  * SOAR's longest text). The stand-in SOAR answers {@code GET /capabilities} with the recorded file

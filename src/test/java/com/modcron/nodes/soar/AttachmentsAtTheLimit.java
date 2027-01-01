@@ -22,7 +22,7 @@ import java.util.concurrent.Executors;
 import tools.jackson.databind.JsonNode;
 
 /**
- * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
+ * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB: a small
  * server: SOAR Bot (integration) nodes each send a Modcron message with an attachment of {@code
  * mib} MB ({@code attachments: ["*"]}) at once, each from a trigger of its own, in a real engine with working memory sized as a
  * server sizes it ({@link SmallServer}). The stand-in SOAR reads each body through without keeping

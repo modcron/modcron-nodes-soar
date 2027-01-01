@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 
 /**
- * A read's answer cap is one the smallest server can deliver. A JSON answer is charged as its bytes
+ * A read's answer cap is one a small server can deliver. A JSON answer is charged as its bytes
  * and the tree parsed from them: 12 times the text (the Node API's estimate since 0.8, what every
  * server charges, whatever this build compiles against). On a 128 MB heap under the Serial
  * collector, one node is given at most about 34 MB alone (measured), so an answer at the cap must be

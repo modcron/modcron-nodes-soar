@@ -19,7 +19,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB, the smallest
+ * A limit test's work, run by {@link LimitTest} in a JVM of its own at 128 MB: a small
  * server: nodes that download a file from SOAR and put it on the message as an attachment, each at
  * once, in a real engine with working memory sized as a server sizes it.
  *

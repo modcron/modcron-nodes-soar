@@ -31,7 +31,7 @@ import java.util.Locale;
 final class Downloads implements AutoCloseable {
   /**
    * How much of a file of unknown length is read, and counted, at a time: 256 KB, so a step is never
-   * a humongous object under G1 (half a region or more; regions are 1 MB on the smallest servers),
+   * a humongous object under G1 (half a region or more; regions are 1 MB on small servers),
    * which would hold up to twice what was counted for it.
    */
   static final int STEP = 256 * 1024;
