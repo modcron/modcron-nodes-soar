@@ -77,7 +77,7 @@ class SoarIntegrationGroupAndActionTest {
     assertThat(m.toString()).doesNotContain(Recorded.KEY);
   }
 
-  // ------------------------------------------------------------------ SOAR Group
+  // SOAR Group
 
   /** The group node's config and message that send what the fixture's request sent. */
   static Map<String, Object> groupFor(String fixture) {
@@ -204,7 +204,7 @@ class SoarIntegrationGroupAndActionTest {
         .isEqualTo("deploy finished");
   }
 
-  // ------------------------------------------------------------------ SOAR Action
+  // SOAR Action
 
   @Test
   void aBotActionIsTheRecordedPost() {
@@ -303,7 +303,7 @@ class SoarIntegrationGroupAndActionTest {
     assertThat(soar.seen).allSatisfy(r -> assertThat(r.path()).isEqualTo(Recorded.API + "/capabilities"));
   }
 
-  // ------------------------------------------------------------------ SOAR Action: reads
+  // SOAR Action: reads
 
   @Test
   void listBotsIsAGetOfBotsAndTheListIsTheResult() {
@@ -603,7 +603,7 @@ class SoarIntegrationGroupAndActionTest {
     assertThat(h.nextError().error().what()).isEqualTo("Parameters must be a JSON object");
   }
 
-  // ------------------------------------------------------------------ suggestions
+  // suggestions
 
   @Test
   void theSuggestionsAndHelpAreSoarsRecordedCapabilities() {

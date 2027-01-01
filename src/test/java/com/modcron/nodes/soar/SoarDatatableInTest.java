@@ -701,7 +701,7 @@ class SoarDatatableInTest extends SoarTestBase {
     assertThat(h.alarm).isNull();
   }
 
-  // ------------------------------------------------- outages and the key (the poller rule)
+  // outages and the key (the poller rule)
 
   long count(TestHost<?> h, String prefix) {
     return h.logLines.stream().filter(l -> l.startsWith(prefix)).count();

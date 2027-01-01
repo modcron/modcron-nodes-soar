@@ -71,7 +71,7 @@ class SoarRequestTest extends SoarTestBase {
         .containsExactly("secret");
   }
 
-  // ------------------------------------------------ templates in the path
+  // templates in the path
 
   static SoarRequest.Config get(String path) {
     return new SoarRequest.Config("soar", "GET", path, null, null, null, null);

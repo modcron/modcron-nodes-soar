@@ -89,7 +89,7 @@ abstract class EventReader implements EventStream.Member {
 
   static final String HOW_TO_CLEAR = " Reset the node, or change and deploy its flow, to clear this alarm.";
 
-  // ---- the saved place ----
+  // the saved place
 
   /** What a saved place says when it is read at start. */
   enum Saved {
@@ -235,7 +235,7 @@ abstract class EventReader implements EventStream.Member {
     this.host = host;
   }
 
-  // ---- what a node type gives ----
+  // what a node type gives
 
   /** The name of the service the node's config names. */
   protected abstract String serviceName();
@@ -817,7 +817,7 @@ abstract class EventReader implements EventStream.Member {
     }
   }
 
-  // ---- handing a page over ----
+  // handing a page over
 
   private void hand(EventStream.Page page) throws InterruptedException {
     EventStream.Position start;
@@ -946,7 +946,7 @@ abstract class EventReader implements EventStream.Member {
     stepBackIn();
   }
 
-  // ---- the stream's calls ----
+  // the stream's calls
 
   @Override
   public TriggerHost<?> host() {
@@ -1062,7 +1062,7 @@ abstract class EventReader implements EventStream.Member {
                 + " again: this node follows it again, from where it stopped");
   }
 
-  // ---- what was posted in an entry while the shared poll left it out ----
+  // what was posted in an entry while the shared poll left it out
 
   /** Saves {@link #behind}; a context that is full keeps it in memory only. */
   private synchronized void saveBehind() {

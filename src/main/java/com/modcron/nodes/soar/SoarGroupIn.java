@@ -215,7 +215,7 @@ public class SoarGroupIn implements TriggerNode<SoarGroupIn.Config> {
     return "Not fetched, as its address is not a file of this service's SOAR";
   }
 
-  // ---- one running node ----
+  // one running node
 
   /** One running node: the groups it follows and what goes into the flow. */
   final class Reader extends EventReader {

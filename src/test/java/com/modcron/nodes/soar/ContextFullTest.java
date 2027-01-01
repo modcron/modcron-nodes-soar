@@ -127,7 +127,7 @@ class ContextFullTest {
     }
   }
 
-  // --------------------------------------------------------------- Bot In
+  // Bot In
 
   static String signedBody(long seq) {
     return SoarBotInTest.body(seq);

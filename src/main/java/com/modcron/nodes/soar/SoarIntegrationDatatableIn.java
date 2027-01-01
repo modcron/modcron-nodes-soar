@@ -197,7 +197,7 @@ public class SoarIntegrationDatatableIn
     return null;
   }
 
-  // ---- one running node ----
+  // one running node
 
   /** One running node: the table (and view) it follows and what goes into the flow. */
   final class Reader extends EventReader {

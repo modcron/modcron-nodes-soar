@@ -93,7 +93,7 @@ class KeepsTryingTest {
     return all.subList(from, all.size());
   }
 
-  // ---- an answer that is not SOAR's ----
+  // an answer that is not SOAR's
 
   /**
    * Taken for a page, such an answer once lost the node its place and cleared its alarm: it went on
@@ -173,7 +173,7 @@ class KeepsTryingTest {
     assertThat(texts(h)).containsExactly("after");
   }
 
-  // ---- how often it asks ----
+  // how often it asks
 
   /** Empty answers that come at once were once asked for again thousands of times a second. */
   @ParameterizedTest(name = "{0}")
@@ -207,7 +207,7 @@ class KeepsTryingTest {
     }
   }
 
-  // ---- a refused key ----
+  // a refused key
 
   /** The releases before the stop never gave up on a refused key; an update must not. */
   @Test
@@ -332,7 +332,7 @@ class KeepsTryingTest {
     assertThat(Addresses.used(old)).isEmpty();
   }
 
-  // ---- the service's one poll ----
+  // the service's one poll
 
   /**
    * The poll uses the host of one of its nodes. That one being reset, or anything else going wrong
@@ -376,7 +376,7 @@ class KeepsTryingTest {
     await(() -> other.alarm == null, "no alarm is left");
   }
 
-  // ---- what SOAR does not know ----
+  // what SOAR does not know
 
   @Test
   void aGroupThatIsBackIsFollowedAgainByItselfFromWhereItStopped() {
@@ -932,7 +932,7 @@ class KeepsTryingTest {
     return m;
   }
 
-  // ---- while a node starts ----
+  // while a node starts
 
   @Test
   void aGroupNameSoarDoesNotHaveYetIsLookedUpAgainAndReadFromItsFirstMessage() {

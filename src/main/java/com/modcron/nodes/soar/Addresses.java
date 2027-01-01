@@ -64,7 +64,7 @@ final class Addresses {
     return address != null && address.length() <= MAX_NAME && NAME.matcher(address).matches();
   }
 
-  // ---- which node uses which address, on this server ----
+  // which node uses which address, on this server
 
   /** A running node that uses an address: its flow and node, and the instance that runs it. */
   record User(String flowId, String nodeId, String flowName, String nodeName, Object instance) {
@@ -172,7 +172,7 @@ final class Addresses {
     }
   }
 
-  // ---- SOAR's list, kept a short while ----
+  // SOAR's list, kept a short while
 
   private record Outcome(JsonNode answer, NodeError failure, long at) {
     boolean fresh(long now) {
@@ -239,7 +239,7 @@ final class Addresses {
     return e instanceof CallFailed f && MANAGE.equals(Integration.capabilityOf(f));
   }
 
-  // ---- registering ----
+  // registering
 
   /**
    * What registering at start came to: run (with what to log), or the words of the alarm, with the
@@ -534,7 +534,7 @@ final class Addresses {
     }
   }
 
-  // ---- the addresses registered by Modcron that no running node uses ----
+  // the addresses registered by Modcron that no running node uses
 
   /** Per service key, what was last said, so a line is written only when it changes. */
   private static final Map<String, String> REPORTED = new HashMap<>();

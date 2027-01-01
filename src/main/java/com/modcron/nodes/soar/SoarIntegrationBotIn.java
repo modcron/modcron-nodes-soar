@@ -153,7 +153,7 @@ public class SoarIntegrationBotIn implements TriggerNode<SoarIntegrationBotIn.Co
     return problems;
   }
 
-  // ---- one running node ----
+  // one running node
 
   /** One running node: its address, registered at start, and the messages bots send to it. */
   final class Reader extends EventReader {

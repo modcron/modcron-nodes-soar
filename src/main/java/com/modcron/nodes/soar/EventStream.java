@@ -326,7 +326,7 @@ final class EventStream {
     void fine();
   }
 
-  // ---- the streams of this server, one per service key ----
+  // the streams of this server, one per service key
 
   private static final Map<String, EventStream> STREAMS = new HashMap<>();
 
@@ -370,7 +370,7 @@ final class EventStream {
     }
   }
 
-  // ---- one stream ----
+  // one stream
 
   private final String key;
   private final SoarIntegrationService service;

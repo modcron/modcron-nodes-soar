@@ -111,7 +111,7 @@ class SoarIntegrationBotInRecordedTest {
         () -> r.host().logLines.stream().anyMatch(l -> l.contains(text)), "a log line with " + text);
   }
 
-  // ---- registering ----
+  // registering
 
   @Test
   void aNewAddressIsRegisteredAtStartAndEachMessageToItIsOneMessageWithTheFixedShape() {
@@ -334,7 +334,7 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(soar.addressCalls).isEmpty();
   }
 
-  // ---- Manage its addresses switched off ----
+  // Manage its addresses switched off
 
   @Test
   void manageOffWithoutTheListTheStreamTellsTheAddressIsOursAndTheLogSaysActiveCannotBeSeen() {
@@ -687,7 +687,7 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(r.host().alarm).isEqualTo(Addresses.askAdminWords("on-call"));
   }
 
-  // ---- events ----
+  // events
 
   @Test
   void anAttachmentComesWithItsAbsoluteUrl() {
@@ -806,7 +806,7 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(r.host().alarm).startsWith("Messages were missed");
   }
 
-  // ---- two nodes, one address ----
+  // two nodes, one address
 
   @Test
   void aSecondNodeWithTheSameAddressIsNotStartedAndItsAlarmNamesTheFirst() {
@@ -886,7 +886,7 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(soar.addressCalls).isEmpty();
   }
 
-  // ---- addresses no running node uses ----
+  // addresses no running node uses
 
   @Test
   void whenANodeLeavesItsAddressIsNamedAsUnusedAndTheOthersAreNot() {
@@ -925,7 +925,7 @@ class SoarIntegrationBotInRecordedTest {
         .isEqualTo("Registered by Modcron, used by no running node: ops-pager-test");
   }
 
-  // ---- the saved place ----
+  // the saved place
 
   @Test
   void aPlaceSavedByTheEarlierPluginIsReadAsItWas() {
@@ -947,7 +947,7 @@ class SoarIntegrationBotInRecordedTest {
     assertThat(place(r).path("lastId").asLong()).isEqualTo(4);
   }
 
-  // ---- the draft check ----
+  // the draft check
 
   @Test
   void theDraftCheckSaysWhatIsWrong() {

@@ -348,7 +348,7 @@ class LiveListsTest {
         .satisfies(e -> assertThat(e.getMessage()).doesNotContain("MARKER"));
   }
 
-  // ------------------------------------------------------- saved configs and the run
+  // saved configs and the run
 
   @Test
   void savedConfigsFromTheTextFieldsStillLoadAndWork() {
